@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from oidome import __version__, cloud_run, iam
+from oidome import __version__, cloud_run, iam, scanner
 from oidome.cli import main
 
 
@@ -252,7 +252,7 @@ def test_second_scan_remembers_only_exact_finding_ids(monkeypatch, tmp_path, cap
 def test_report_limit_prioritizes_findings_needing_review(
     monkeypatch, tmp_path, capsys
 ):
-    monkeypatch.setattr(cloud_run, "REPORT_LIMIT", 1)
+    monkeypatch.setattr(scanner, "REPORT_LIMIT", 1)
     services = [
         service(name, **{"invoker-iam-disabled": "true"}) for name in ("aaa", "zzz")
     ]
@@ -559,7 +559,7 @@ def test_default_intent_file_handles_reasons_and_unmatched_entries(
 
 
 def test_omitted_intentional_finding_still_matches(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(cloud_run, "REPORT_LIMIT", 1)
+    monkeypatch.setattr(scanner, "REPORT_LIMIT", 1)
     intent = tmp_path / "decisions"
     intent.write_text(
         f"{cloud_run.RULE}:projects/example-project/locations/us-central1/services/shop"

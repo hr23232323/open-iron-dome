@@ -2,14 +2,11 @@
 
 import json
 import re
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
 
 from oidome import iam
 from oidome.gcloud import ReadError
 from oidome.gcloud import read as _read
-from oidome.iam import BROAD_ROLES, KEY_RULE, ROLE_LIMIT
+from oidome.iam import BROAD_ROLES, ROLE_LIMIT
 
 # Each rule is one decision an owner can confirm on its own.
 RULE = "gcp.cloud-run.unrestricted-invoker"
@@ -21,7 +18,6 @@ INVOKER_DISABLED = "run.googleapis.com/invoker-iam-disabled"
 LAST_MODIFIER = "serving.knative.dev/lastModifier"
 URLS = "run.googleapis.com/urls"
 RUN_URL = re.compile(r"https://[a-z0-9.-]+\.run\.app/?")
-REASON_LIMIT = 200
 BROAD_NEXT_STEP = (
     "Run this service as a dedicated service account with only the roles it needs."
 )
@@ -36,11 +32,6 @@ SERVICE_FORMAT = (
     "spec.template.spec.serviceAccountName,"
     "status.url,status.conditions[].type,status.conditions[].lastTransitionTime)"
 )
-REPORT_LIMIT = 100
-# Each project is its own quota consumer, so several at a time is safe. Checking
-# 27 real projects one by one took two minutes, longer than many agent timeouts.
-# gcloud.py caps the total number of gcloud processes.
-PROJECT_WORKERS = 8
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
 # Principals that make a grant public. allAuthenticatedUsers is any Google account.
@@ -56,62 +47,6 @@ INVOKE_ROLES = frozenset(
         "roles/owner",
     }
 )
-
-
-@dataclass
-class Scan:
-    project: str
-    listed: int | None = None
-    checked: int = 0
-    api_enabled: bool = True
-    # None until the service account inventory has been read.
-    accounts_listed: int | None = None
-    accounts_checked: int = 0
-    keys_in_scope: bool = False
-    findings: list = field(default_factory=list)
-    errors: list = field(default_factory=list)
-
-    def coverage(self):
-        return {
-            "status": "incomplete" if self.errors else "complete",
-            "listed": self.listed,
-            "checked": self.checked,
-            "errors": self.errors[:REPORT_LIMIT],
-            "errors_omitted": max(0, len(self.errors) - REPORT_LIMIT),
-        }
-
-    def report(self):
-        findings = sorted(
-            self.findings,
-            key=lambda item: (
-                item["intentional"],
-                item["severity"] != "high",
-                item["id"],
-            ),
-        )
-        return {
-            "schema_version": 2,
-            "project": self.project,
-            "checks": [*RULES, KEY_RULE] if self.keys_in_scope else list(RULES),
-            "coverage": {
-                **self.coverage(),
-                "api_enabled": self.api_enabled,
-                "service_accounts": {
-                    "listed": self.accounts_listed,
-                    "checked": self.accounts_checked,
-                }
-                if self.keys_in_scope
-                else None,
-            },
-            "findings": findings[:REPORT_LIMIT],
-            "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
-        }
-
-    def error(self, resource, reason):
-        error = {"resource": resource, "reason": str(reason)}
-        if isinstance(reason, ReadError) and reason.command:
-            error["debug_command"] = reason.command
-        self.errors.append(error)
 
 
 def _service_id(metadata):
@@ -227,22 +162,12 @@ def _evidence(project, region, name, annotations):
     return {"ingress": ingress, "invocation": grant} if grant else None
 
 
-def _add_roles(result, progress):
-    """Say what the accounts behind each finding can do to the project.
+def add_identity(result, roles):
+    """Say what each public service's runtime account can do to the project.
 
     A public service running with a broad role gets a second finding, so the
     owner can accept "this is public" without also accepting "this is Editor".
     """
-    if not result.findings:
-        return
-    if progress:
-        progress("Reading project roles…")
-    try:
-        roles = iam.project_roles(result.project)
-    except ReadError as exc:
-        result.error(f"projects/{result.project} IAM policy", exc)
-        roles = None
-    iam.add_key_roles(result, roles)
     identity = []
     for finding in result.findings:
         if finding["rule"] != RULE:
@@ -271,26 +196,8 @@ def _add_roles(result, progress):
     result.findings.extend(identity)
 
 
-def _collect(project, progress, services_requested=()):
-    result = Scan(project)
-    if project.isdecimal():
-        result.error(
-            project,
-            "You supplied a project number. Cloud Run requires a project ID here. "
-            "Copy the ID from the Google Cloud Console project picker and rerun "
-            "with --project YOUR_PROJECT_ID.",
-        )
-        return result
-    _collect_services(result, progress, services_requested)
-    if not services_requested:
-        # An app scan is about the chosen services. Keys belong to the project.
-        result.keys_in_scope = True
-        iam.collect_keys(result, progress)
-    _add_roles(result, progress)
-    return result
-
-
-def _collect_services(result, progress, services_requested):
+def collect_services(result, progress, services_requested):
+    """Add a finding for each Cloud Run service that anyone can invoke."""
     project = result.project
     if progress:
         progress("Discovering Cloud Run services…")
@@ -365,109 +272,3 @@ def _collect_services(result, progress, services_requested):
                     "next_step": NEXT_STEP,
                 }
             )
-
-
-def _review(result, intentional_ids, reasons=None):
-    for finding in result.findings:
-        finding["intentional"] = finding["id"] in intentional_ids
-        # The owner's recorded reason, so a later review can see why.
-        reason = (reasons or {}).get(finding["id"]) if finding["intentional"] else None
-        finding["intent_reason"] = reason[:REASON_LIMIT] if reason else None
-    return {finding["id"] for finding in result.findings if finding["intentional"]}
-
-
-def _add_unmatched(report, lines, matched):
-    unmatched = [
-        line for line, finding_id in lines.items() if finding_id not in matched
-    ]
-    if unmatched:
-        report["intent_review"] = {
-            "unmatched_lines": unmatched[:REPORT_LIMIT],
-            "lines_omitted": max(0, len(unmatched) - REPORT_LIMIT),
-        }
-
-
-def scan(
-    project,
-    intentional_ids: frozenset[str] = frozenset(),
-    *,
-    progress: Callable[[str], None] | None = None,
-    intent_lines: dict[int, str] | None = None,
-    intent_reasons: dict[str, str] | None = None,
-    services=(),
-):
-    result = _collect(project, progress, services)
-    lines = {}
-    for line, key in (intent_lines or {}).items():
-        # Keep malformed entries visible, but ignore decisions outside this scope.
-        owner = re.match(r"[a-z0-9.-]+:projects/([^/]+)/", key)
-        if owner and owner.group(1) != project:
-            continue
-        if owner and services:
-            service = SERVICE_KEY.fullmatch(key)
-            if not service or not {service[2], f"{service[1]}/{service[2]}"} & set(
-                services
-            ):
-                continue
-        lines[line] = key
-    matched = _review(result, intentional_ids.union(lines.values()), intent_reasons)
-    report = result.report()
-    if services:
-        report["services_requested"] = sorted(set(services))
-    _add_unmatched(report, lines, matched)
-    return report
-
-
-def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
-    discovery = Scan("visible projects")
-    if progress:
-        progress("Discovering visible Google Cloud projects…")
-    projects = set()
-    try:
-        inventory, warned = _read(
-            ["projects", "list", "--filter=lifecycleState=ACTIVE"], "json(projectId)"
-        )
-        if not isinstance(inventory, list):
-            raise ReadError("Expected a list of projects.")
-        for item in inventory:
-            project = item.get("projectId") if isinstance(item, dict) else None
-            if isinstance(project, str) and re.fullmatch(
-                r"[a-z0-9][a-z0-9.:-]*", project
-            ):
-                projects.add(project)
-            else:
-                discovery.error("project inventory", "Missing or invalid project ID.")
-        discovery.listed = len(projects)
-        if warned:
-            discovery.error(
-                "project inventory", "gcloud warned during project discovery."
-            )
-    except ReadError as exc:
-        discovery.error("project inventory", exc)
-
-    reports = []
-    matched = set()
-    lines = intent_lines or {}
-    expected = frozenset(lines.values())
-    ordered = sorted(projects)
-    with ThreadPoolExecutor(max_workers=PROJECT_WORKERS) as pool:
-        results = pool.map(lambda project: _collect(project, None), ordered)
-        for index, result in enumerate(results, 1):
-            if progress:
-                progress(f"Checked {index}/{len(ordered)} projects…")
-            matched.update(_review(result, expected, intent_reasons))
-            reports.append(result.report())
-            if not result.errors:
-                discovery.checked += 1
-    coverage = discovery.coverage()
-    if discovery.checked != len(projects):
-        coverage["status"] = "incomplete"
-    report = {
-        "schema_version": 2,
-        "scope": "all-projects",
-        "checks": [*RULES, KEY_RULE],
-        "coverage": coverage,
-        "projects": reports,
-    }
-    _add_unmatched(report, lines, matched)
-    return report

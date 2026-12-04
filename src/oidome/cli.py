@@ -8,7 +8,7 @@ import textwrap
 from itertools import zip_longest
 from pathlib import Path
 
-from oidome import __version__, cloud_run, iam
+from oidome import __version__, cloud_run, iam, scanner
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
@@ -371,13 +371,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         progress = show_progress if interactive else None
         if args.all_projects:
-            report = cloud_run.scan_all(
+            report = scanner.scan_all(
                 progress=progress,
                 intent_lines=intent_lines,
                 intent_reasons=intent_reasons,
             )
         else:
-            report = cloud_run.scan(
+            report = scanner.scan(
                 args.project,
                 services=args.service,
                 progress=progress,
