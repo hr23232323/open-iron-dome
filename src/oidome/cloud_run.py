@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 RULE = "gcp.cloud-run.unrestricted-invoker"
@@ -24,6 +25,9 @@ SERVICE_FORMAT = (
     "status.url,status.conditions[].type,status.conditions[].lastTransitionTime)"
 )
 REPORT_LIMIT = 100
+# Each project is its own quota consumer, so a few at a time is safe. Checking
+# 27 real projects one by one took two minutes, longer than many agent timeouts.
+PROJECT_WORKERS = 6
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
 # Principals that make a grant public. allAuthenticatedUsers is any Google account.
@@ -474,17 +478,16 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
     matched = set()
     lines = intent_lines or {}
     expected = frozenset(lines.values())
-    for index, project in enumerate(sorted(projects), 1):
-        label = f"Project {index}/{len(projects)} · {project}"
-
-        def show_progress(message, prefix=label):
-            progress(f"{prefix} · {message}")
-
-        result = _collect(project, show_progress if progress else None)
-        matched.update(_review(result, expected, intent_reasons))
-        reports.append(result.report())
-        if not result.errors:
-            discovery.checked += 1
+    ordered = sorted(projects)
+    with ThreadPoolExecutor(max_workers=PROJECT_WORKERS) as pool:
+        results = pool.map(lambda project: _collect(project, None), ordered)
+        for index, result in enumerate(results, 1):
+            if progress:
+                progress(f"Checked {index}/{len(ordered)} projects…")
+            matched.update(_review(result, expected, intent_reasons))
+            reports.append(result.report())
+            if not result.errors:
+                discovery.checked += 1
     coverage = discovery.coverage()
     if discovery.checked != len(projects):
         coverage["status"] = "incomplete"

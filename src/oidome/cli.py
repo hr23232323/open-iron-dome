@@ -11,6 +11,10 @@ from pathlib import Path
 from oidome import __version__, cloud_run
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
+REVIEW_HINT = (
+    "“Needs review” means you have not confirmed the service is meant to be public.\n"
+    "To confirm one, add its ID from --json to your intent file."
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,9 +59,25 @@ def _tint(text, code, enabled):
     return f"\033[{code}m{text}\033[0m" if enabled else text
 
 
+def _detail(context):
+    """One line of context that helps tell otherwise identical rows apart."""
+    parts = []
+    ready_at = context.get("last_ready_transition_at")
+    if isinstance(ready_at, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", ready_at[:10]):
+        parts.append(f"last deployed {ready_at[:10]}")
+    account = context.get("runtime_service_account")
+    name = account.partition("@")[0] if isinstance(account, str) else ""
+    if context.get("uses_default_compute_account"):
+        parts.append("runs as the default compute account")
+    elif re.fullmatch(r"[a-z0-9-]+", name):
+        parts.append(f"runs as {name}")
+    return " · ".join(parts)
+
+
 def _print_findings(findings, color):
     headers = ("Service", "Region", "Why it matched", "Review")
     rows = []
+    details = []
     for finding in findings:
         _, region, _, name = finding["resource"].rsplit("/", 3)
         review = "intentional" if finding["intentional"] else "needs review"
@@ -70,6 +90,7 @@ def _print_findings(findings, color):
         ):
             reason = reason.replace(raw, friendly)
         rows.append((name, region, reason, review))
+        details.append(_detail(finding.get("context", {})))
 
     widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
     available = max(24, shutil.get_terminal_size().columns - 6)
@@ -91,11 +112,17 @@ def _print_findings(findings, color):
 
     print_row(headers)
     print("  ".join("-" * width for width in widths))
-    for row in rows:
+    table_width = sum(widths) + 2 * (len(widths) - 1)
+    for row, detail in zip(rows, details, strict=True):
         print_row(row)
+        if detail:
+            lines = textwrap.wrap(
+                detail, table_width, initial_indent="  ", subsequent_indent="  "
+            )
+            print("\n".join(_tint(line, "2", color) for line in lines))
 
 
-def _print_report(report):
+def _print_report(report, hint=True):
     coverage = report["coverage"]
     styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
     color = styled and not os.environ.get("NO_COLOR")
@@ -124,11 +151,8 @@ def _print_report(report):
         _print_findings(findings, color)
         if report["findings_omitted"]:
             print(f"Additional findings: {report['findings_omitted']}")
-        if any(not finding["intentional"] for finding in findings):
-            print(
-                "\nTo mark an exposure as intentional, use its ID from --json "
-                "in your intent file."
-            )
+        if hint and any(not finding["intentional"] for finding in findings):
+            print("\n" + REVIEW_HINT)
     elif listed is None:
         print("Findings unavailable because service discovery failed.")
     elif not coverage["api_enabled"]:
@@ -186,9 +210,45 @@ def _print_all(report):
     )
     print(f"Coverage {coverage['status']} ({count})")
     _print_diagnostics(report)
+    # Show a full report only where there is something to read.
+    quiet = {
+        "Cloud Run API not enabled": [],
+        "No Cloud Run services": [],
+        "No public services": [],
+    }
     for project_report in report["projects"]:
-        print()
-        _print_report(project_report)
+        checked = project_report["coverage"]
+        if (
+            project_report["findings"]
+            or checked["errors"]
+            or "intent_review" in project_report
+        ):
+            print()
+            _print_report(project_report, hint=False)
+        elif not checked["api_enabled"]:
+            quiet["Cloud Run API not enabled"].append(project_report["project"])
+        elif checked["listed"] == 0:
+            quiet["No Cloud Run services"].append(project_report["project"])
+        else:
+            quiet["No public services"].append(project_report["project"])
+    for label, names in quiet.items():
+        if names:
+            print()
+            print(
+                textwrap.fill(
+                    f"{label} ({len(names)}): " + ", ".join(names),
+                    width=84,
+                    subsequent_indent="  ",
+                    break_long_words=False,
+                    break_on_hyphens=False,
+                )
+            )
+    if any(
+        not finding["intentional"]
+        for project_report in report["projects"]
+        for finding in project_report["findings"]
+    ):
+        print("\n" + REVIEW_HINT)
 
 
 def main(argv: list[str] | None = None) -> int:

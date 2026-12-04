@@ -346,7 +346,7 @@ def test_table_is_readable_with_long_names_and_preserves_both_reasons(
     assert main(SCAN) == 0
     out = capsys.readouterr().out
     assert "Public invocation configured on 2 services" in out
-    table = out[out.index("Service ") : out.index("\n\nTo mark")]
+    table = out[out.index("Service ") : out.index("\n\n“Needs review”")]
     assert all(len(line) <= 60 for line in table.splitlines())
     for label in (
         "Service",
@@ -441,6 +441,66 @@ def test_service_context_uses_only_inventory(monkeypatch, capsys, account, defau
         "runtime_service_account": account,
         "uses_default_compute_account": default,
     }
+
+
+def test_table_shows_deploy_date_and_runtime_identity_under_each_row(
+    monkeypatch, capsys
+):
+    monkeypatch.setenv("COLUMNS", "50")
+    old = service("old-preview", **{"invoker-iam-disabled": "true"})
+    old["status"] = {
+        "conditions": [{"type": "Ready", "lastTransitionTime": "2024-11-29T10:00:00Z"}]
+    }
+    old["spec"] = {
+        "template": {
+            "spec": {
+                "serviceAccountName": (
+                    "123456789012-compute@developer.gserviceaccount.com"
+                )
+            }
+        }
+    }
+    web = service("web", **{"invoker-iam-disabled": "true"})
+    web["spec"] = {
+        "template": {
+            "spec": {"serviceAccountName": "web-sa@example-project.iam.example"}
+        }
+    }
+    bare = service("bare", **{"invoker-iam-disabled": "true"})
+    stub_gcloud(monkeypatch, (0, [old, web, bare], b""))
+    assert main(SCAN) == 0
+    out = capsys.readouterr().out
+    flat = " ".join(out.split())
+    assert "last deployed 2024-11-29 · runs as the default compute account" in flat
+    assert "  runs as web-sa\n" in out
+    table = out[out.index("Service ") : out.index("\n\n“Needs review”")]
+    assert all(len(line) <= 50 for line in table.splitlines())
+
+
+def test_all_projects_text_lists_quiet_projects_on_one_line(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    app = service("shop", **{"invoker-iam-disabled": "true"})
+
+    def run(args, **kwargs):
+        if args[1:3] == ["projects", "list"]:
+            inventory = [{"projectId": p} for p in ("app", "empty-a", "empty-b", "off")]
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps(inventory).encode(), b""
+            )
+        if "--project=off" in args:
+            return subprocess.CompletedProcess(args, 1, b"", api_off("off"))
+        services = [app] if "--project=app" in args else []
+        return subprocess.CompletedProcess(args, 0, json.dumps(services).encode(), b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["scan", "--all-projects"]) == 0
+    out = capsys.readouterr().out
+    assert "4/4 listed projects fully checked" in out
+    assert out.count("Cloud Run exposure · ") == 2
+    assert "No Cloud Run services (2): empty-a, empty-b" in out
+    assert "Cloud Run API not enabled (1): off" in out
 
 
 def test_default_intent_file_handles_reasons_and_unmatched_entries(
