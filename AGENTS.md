@@ -13,6 +13,20 @@ OIDome is a read-only security scanner for Google Cloud, built to be driven by c
 5. **Scan output is sensitive.** No real output in issues, tests or commits. Use made-up fixtures.
 6. **Standard library only.** Ask the maintainer before adding a dependency.
 
+## Commands
+
+Run the tests, lint and format before every commit. CI runs the same checks.
+
+```sh
+uv sync                  # install
+uv run pytest            # tests
+uv run ruff check        # lint
+uv run ruff format       # format
+uv run oidome --version  # run the CLI from this checkout
+```
+
+Code lives in `src/oidome/`, tests in `tests/`.
+
 ## How to work
 
 - Keep it simple. Don't abstract early. Don't optimize early.

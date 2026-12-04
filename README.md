@@ -6,7 +6,7 @@ An open-source "Iron Dome" for indie developers who run their own apps. It start
 - **Who has access?** Service accounts with user-managed keys or broad project roles.
 - **What changed?** Recent keys, role grants and public-access settings, and who made them.
 
-> **Status: pre-alpha.** Nothing is runnable yet. The first milestone is `oidome scan --project PROJECT_ID`.
+> **Status: pre-alpha.** The CLI installs but `oidome scan` does not scan anything yet. The first milestone is `oidome scan --project PROJECT_ID`.
 
 `open-iron-dome` is the working repo name and `oidome` is the CLI. The public name may change.
 

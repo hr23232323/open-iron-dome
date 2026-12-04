@@ -1,0 +1,24 @@
+[project]
+name = "oidome"
+version = "0.0.1"
+description = "Read-only security scanner for indie developers on Google Cloud, built for coding agents."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+oidome = "oidome.cli:main"
+
+[project.urls]
+Repository = "https://github.com/hr23232323/open-iron-dome"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
