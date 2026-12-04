@@ -45,7 +45,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Access: service accounts with keys or broad roles | ○ | | | |
 | Changes: recent keys, role grants and public access | ○ | | | |
 | **Agents** | | | | |
-| Skills for Claude Code, Codex and OpenCode | ○ | | | |
+| Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
 | One-command install | ○ | | | |
 | **Later** | | | | |
 | Scheduled monitoring across projects | ○ | | | |
@@ -61,7 +61,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 
 ## Built for agents
 
-OIDome is meant to be handed to your coding agent (Claude Code, Codex, OpenCode). The CLI does the deterministic work and returns a small set of findings. Skills tell the agent how to run it and explain the results. It works without an agent too.
+Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check Cloud Run exposure in project PROJECT_ID using this repo. Ask me before marking anything expected.” The agent runs the CLI, compares the findings with your deployment code, and records the decisions you confirm. You can also copy the `oidome-review` folder into your agent's skills directory.
 
 ## Principles
 
