@@ -258,12 +258,7 @@ def _evidence(project, region, name, annotations):
     return {"ingress": ingress, "invocation": grant} if grant else None
 
 
-def scan(
-    project,
-    intentional_ids: frozenset[str] = frozenset(),
-    *,
-    progress: Callable[[str], None] | None = None,
-):
+def _collect(project, progress):
     result = Scan(project)
     if project.isdecimal():
         result.error(
@@ -272,7 +267,7 @@ def scan(
             "Copy the ID from the Google Cloud Console project picker and rerun "
             "with --project YOUR_PROJECT_ID.",
         )
-        return result.report()
+        return result
     if progress:
         progress("Discovering Cloud Run services…")
     try:
@@ -281,7 +276,7 @@ def scan(
             raise ReadError("Expected a list of services.")
     except ReadError as exc:
         result.error(project, exc)
-        return result.report()
+        return result
 
     result.listed = len(services)
     if warned:
@@ -306,7 +301,6 @@ def scan(
             result.findings.append(
                 {
                     "id": finding_id,
-                    "intentional": finding_id in intentional_ids,
                     "provider": "gcp",
                     "resource": resource,
                     "severity": "info",
@@ -315,4 +309,27 @@ def scan(
                     "next_step": NEXT_STEP,
                 }
             )
-    return result.report()
+    return result
+
+
+def scan(
+    project,
+    intentional_ids: frozenset[str] = frozenset(),
+    *,
+    progress: Callable[[str], None] | None = None,
+    intent_lines: dict[int, str] | None = None,
+):
+    result = _collect(project, progress)
+    lines = intent_lines or {}
+    intentional_ids = intentional_ids.union(lines.values())
+    found = {finding["id"] for finding in result.findings}
+    for finding in result.findings:
+        finding["intentional"] = finding["id"] in intentional_ids
+    report = result.report()
+    unmatched = [line for line, finding_id in lines.items() if finding_id not in found]
+    if unmatched:
+        report["intent_review"] = {
+            "unmatched_lines": unmatched[:REPORT_LIMIT],
+            "lines_omitted": max(0, len(unmatched) - REPORT_LIMIT),
+        }
+    return report

@@ -26,7 +26,7 @@ In a terminal, the CLI shows discovery progress and the current service count, t
 
 Terminal colors highlight coverage and findings that need review. Set `NO_COLOR=1` for monochrome.
 
-To remember an intentional exposure, copy its full finding ID into a local text file, one ID per line. Pass `--intent-file ./intentional.txt` on later scans. Findings that need review appear first. Remove an ID to put it back up for review.
+To remember an intentional exposure, add its full finding ID to `.oidome/intent.txt` in the directory where you run the scan. Use one ID per line, optionally followed by ` # reason`. Set `--intent-file PATH` to use another file. Unmatched entries are reported by line number. Remove an ID to put it back up for review.
 
 ## Roadmap
 

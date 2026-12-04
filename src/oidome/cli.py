@@ -10,6 +10,8 @@ from pathlib import Path
 
 from oidome import __version__, cloud_run
 
+DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -28,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--intent-file",
         type=Path,
-        help="Local file with one intentionally public finding ID per line.",
+        help="Local finding IDs with optional # reasons (default: .oidome/intent.txt).",
     )
     scan.add_argument(
         "--json", action="store_true", help="Print the scan report as JSON."
@@ -111,7 +113,7 @@ def _print_report(report):
         if any(not finding["intentional"] for finding in findings):
             print(
                 "\nTo mark an exposure as intentional, use its ID from --json "
-                "with --intent-file."
+                "in your intent file."
             )
     elif listed is None:
         print("Findings unavailable because service discovery failed.")
@@ -143,19 +145,34 @@ def _print_report(report):
     if coverage["errors_omitted"]:
         print(f"Additional coverage errors: {coverage['errors_omitted']}")
 
+    if review := report.get("intent_review"):
+        print("\nIntent file entries without an observed finding")
+        print("  Lines: " + ", ".join(map(str, review["unmatched_lines"])))
+        if review["lines_omitted"]:
+            print(f"  Additional lines: {review['lines_omitted']}")
+        if status == "incomplete":
+            print("  Incomplete coverage may account for missing matches.")
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
         parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
-    intentional_ids = frozenset()
-    if args.intent_file is not None:
-        try:
-            lines = args.intent_file.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeError):
-            parser.error("Could not read --intent-file as a UTF-8 text file.")
-        intentional_ids = frozenset(line.strip() for line in lines if line.strip())
+    intent_path = args.intent_file or DEFAULT_INTENT_FILE
+    try:
+        lines = intent_path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        if args.intent_file:
+            parser.error("The requested --intent-file does not exist.")
+        lines = []
+    except (OSError, UnicodeError):
+        parser.error("Could not read the intent file as UTF-8 text.")
+    intent_lines = {}
+    for number, line in enumerate(lines, start=1):
+        finding_id = line.partition("#")[0].strip()
+        if finding_id:
+            intent_lines[number] = finding_id
 
     def show_progress(message):
         print(f"\r\033[2K{message}", end="", file=sys.stderr, flush=True)
@@ -166,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report = cloud_run.scan(
             args.project,
-            intentional_ids,
+            intent_lines=intent_lines,
             progress=show_progress if interactive else None,
         )
     finally:

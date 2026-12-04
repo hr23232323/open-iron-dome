@@ -431,3 +431,40 @@ def test_service_context_uses_only_inventory(monkeypatch, capsys, account, defau
         "runtime_service_account": account,
         "uses_default_compute_account": default,
     }
+
+
+def test_default_intent_file_handles_reasons_and_unmatched_entries(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".oidome").mkdir()
+    finding_id = (
+        f"{cloud_run.RULE}:projects/example-project/locations/us-central1/services/shop"
+    )
+    (tmp_path / ".oidome/intent.txt").write_text(
+        f"# decisions\n{finding_id} # public shop\n\nmissing-id # no longer seen\n"
+    )
+    app = service("shop", **{"invoker-iam-disabled": "true"})
+    stub_gcloud(monkeypatch, (0, [app], b""), (1, {}, b"failed"))
+    assert main([*SCAN, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["findings"][0]["intentional"]
+    assert report["intent_review"] == {"unmatched_lines": [4], "lines_omitted": 0}
+    assert main(SCAN) == 1
+    out = capsys.readouterr().out
+    assert "Lines: 2, 4" in out and "Incomplete coverage" in out
+
+
+def test_omitted_intentional_finding_still_matches(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cloud_run, "REPORT_LIMIT", 1)
+    intent = tmp_path / "decisions"
+    intent.write_text(
+        f"{cloud_run.RULE}:projects/example-project/locations/us-central1/services/shop"
+    )
+    inventory = [
+        service(name, **{"invoker-iam-disabled": "true"}) for name in ("shop", "worker")
+    ]
+    stub_gcloud(monkeypatch, (0, inventory, b""))
+    assert main([*SCAN, "--intent-file", str(intent), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["findings_omitted"] == 1 and "intent_review" not in report
