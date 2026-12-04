@@ -11,3 +11,5 @@ OIDome is early, so expect things to move and break.
 - **Report security issues privately.** See [SECURITY.md](SECURITY.md).
 
 Contributions are licensed under [Apache-2.0](LICENSE). There is no CLA.
+
+Explore [ideas for future improvements](docs/backlog/).
