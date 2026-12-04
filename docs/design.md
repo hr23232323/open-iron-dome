@@ -33,9 +33,10 @@ Google Cloud is the first provider. Other clouds will emit the same findings for
 
 For Cloud Run, report the ingress setting alongside the evidence for unauthenticated invocation. That evidence can be a disabled Invoker IAM check or an Invoker grant to `allUsers`. Describe what the platform allows. The app may still require its own login. See Google's [public access](https://docs.cloud.google.com/run/docs/authenticating/public) and [ingress](https://docs.cloud.google.com/run/docs/securing/ingress) guides.
 
-OIDome needs read-only roles. The expected set is Security Reviewer (`roles/iam.securityReviewer`) and Logs Viewer (`roles/logging.viewer`). This will be confirmed when the checks land.
+The Cloud Run check uses the signed-in Google Cloud CLI to list services across regions and get service IAM policies. It needs `run.services.list` and `run.services.getIamPolicy`. The scanner disables gcloud prompts, usage reporting, update checks and file logging for these calls. It never requests a token itself.
+
+The report includes up to 100 findings and 100 coverage errors, with separate counts for omitted entries. A failed inventory read leaves the listed count unknown. A warning during discovery marks overall coverage incomplete even when gcloud returns services.
 
 ## Open questions
 
-- **Google Cloud: gcloud or REST?** Shelling out to `gcloud` is simplest, but `gcloud` has its own usage reporting and update checks.
 - **How do agents run the CLI before a PyPI release?**

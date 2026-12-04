@@ -8,6 +8,18 @@ An open-source "Iron Dome" for indie developers who run their own apps. We're bu
 
 Google Cloud comes first. AWS and other providers come after.
 
+## Run a scan
+
+From this checkout, with `uv` and an authenticated Google Cloud CLI installed:
+
+```sh
+uv run oidome scan --project YOUR_PROJECT_ID
+```
+
+The first check looks for Cloud Run services with unrestricted ingress and either a disabled Invoker IAM check or an unconditional service-level Invoker grant to `allUsers`. It reads configuration. Application login, inherited roles and load balancer routes are outside its scope.
+
+Add `--json` for findings and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
+
 ## Roadmap
 
 OIDome is pre-alpha. This table shows what works today and what doesn't yet.
@@ -19,7 +31,8 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | **Basics** | | | | |
 | `oidome` CLI runs from a checkout | | | ✅ | |
 | **Google Cloud** | | | | |
-| Exposure: public Cloud Run services and Storage buckets | | ○ | | |
+| Exposure: Cloud Run unrestricted ingress and public Invoker settings | | | ✅ | |
+| Exposure: public Storage buckets | | ○ | | |
 | Remember which public resources you intended to expose | | ○ | | |
 | Access: service accounts with keys or broad roles | ○ | | | |
 | Changes: recent keys, role grants and public access | ○ | | | |

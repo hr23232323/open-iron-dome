@@ -1,10 +1,8 @@
 import argparse
-import sys
+import json
+import re
 
-from oidome import __version__
-
-# Exit codes. 0 is reserved for a scan that ran and completed.
-EXIT_NOT_IMPLEMENTED = 2
+from oidome import __version__, cloud_run
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -15,15 +13,47 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"oidome {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    scan = commands.add_parser("scan", help="Scan one project. Google Cloud for now.")
+    scan = commands.add_parser("scan", help="Check Google Cloud Run exposure settings.")
     scan.add_argument("--project", required=True, help="Google Cloud project ID.")
-    scan.add_argument("--json", action="store_true", help="Print findings as JSON.")
+    scan.add_argument(
+        "--json", action="store_true", help="Print the scan report as JSON."
+    )
 
     return parser
 
 
+def _print_report(report):
+    coverage = report["coverage"]
+    print(f"Cloud Run unrestricted ingress and Invoker check for {report['project']}")
+    listed = coverage["listed"]
+    count = (
+        "service inventory unavailable"
+        if listed is None
+        else (f"{coverage['checked']}/{listed} listed services checked")
+    )
+    print(f"Coverage {coverage['status']} ({count})")
+    for error in coverage["errors"]:
+        print(f"Unknown: {error['resource']} — {error['reason']}")
+    if coverage["errors_omitted"]:
+        print(f"Additional coverage errors: {coverage['errors_omitted']}")
+    print(f"Findings: {len(report['findings']) + report['findings_omitted']}")
+    for finding in report["findings"]:
+        evidence = finding["evidence"]
+        print(f"  [{finding['severity']}] {finding['id']}")
+        print(f"    Ingress: {evidence['ingress']}. {evidence['invocation']}.")
+        print(f"    {finding['next_step']}")
+    if report["findings_omitted"]:
+        print(f"Additional findings: {report['findings_omitted']}")
+
+
 def main(argv: list[str] | None = None) -> int:
-    build_parser().parse_args(argv)
-    # Never report "no findings" for a scan that did not run.
-    print("oidome scan is not implemented yet.", file=sys.stderr)
-    return EXIT_NOT_IMPLEMENTED
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
+        parser.error("Expected a Google Cloud project ID or number.")
+    report = cloud_run.scan(args.project)
+    if args.json:
+        print(json.dumps(report))
+    else:
+        _print_report(report)
+    return 0 if report["coverage"]["status"] == "complete" else 1
