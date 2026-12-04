@@ -22,10 +22,22 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     scan = commands.add_parser("scan", help="Check Google Cloud Run exposure settings.")
-    scan.add_argument(
+    scope = scan.add_mutually_exclusive_group(required=True)
+    scope.add_argument(
         "--project",
-        required=True,
         help="Google Cloud project ID (for example, my-app-prod).",
+    )
+    scope.add_argument(
+        "--all-projects",
+        action="store_true",
+        help="Check active projects visible to the signed-in gcloud account.",
+    )
+    scan.add_argument(
+        "--service",
+        action="append",
+        default=[],
+        metavar="[REGION/]NAME",
+        help="Select a service in --project. Repeat for a multi-service app.",
     )
     scan.add_argument(
         "--intent-file",
@@ -101,6 +113,8 @@ def _print_report(report):
         f"Coverage {status}", "32" if status == "complete" else "33", color
     )
     print(f"{_tint(dome_base, '1;36', color)}{coverage_label} ({count})")
+    if requested := report.get("services_requested"):
+        print("Requested services: " + ", ".join(requested))
     findings = report["findings"]
     if findings:
         total = len(findings) + report["findings_omitted"]
@@ -126,6 +140,11 @@ def _print_report(report):
     else:
         print("No services could be checked.")
 
+    _print_diagnostics(report)
+
+
+def _print_diagnostics(report):
+    coverage = report["coverage"]
     if coverage["errors"]:
         print("\nCoverage details")
     for error in coverage["errors"]:
@@ -150,15 +169,39 @@ def _print_report(report):
         print("  Lines: " + ", ".join(map(str, review["unmatched_lines"])))
         if review["lines_omitted"]:
             print(f"  Additional lines: {review['lines_omitted']}")
-        if status == "incomplete":
+        if coverage["status"] == "incomplete":
             print("  Incomplete coverage may account for missing matches.")
+
+
+def _print_all(report):
+    coverage = report["coverage"]
+    total = coverage["listed"]
+    print("Cloud Run exposure · all visible projects")
+    count = (
+        "project inventory unavailable"
+        if total is None
+        else (f"{coverage['checked']}/{total} listed projects fully checked")
+    )
+    print(f"Coverage {coverage['status']} ({count})")
+    _print_diagnostics(report)
+    for project_report in report["projects"]:
+        print()
+        _print_report(project_report)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
+    if args.project and not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
         parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
+    if args.service and not args.project:
+        parser.error("--service requires --project.")
+    for selector in args.service:
+        parts = selector.split("/")
+        if len(parts) > 2 or not all(
+            cloud_run.IDENTIFIER.fullmatch(part) for part in parts
+        ):
+            parser.error("--service expects a Cloud Run service name or REGION/NAME.")
     intent_path = args.intent_file or DEFAULT_INTENT_FILE
     try:
         lines = intent_path.read_text(encoding="utf-8").splitlines()
@@ -181,16 +224,23 @@ def main(argv: list[str] | None = None) -> int:
         not args.json and sys.stderr.isatty() and os.environ.get("TERM") != "dumb"
     )
     try:
-        report = cloud_run.scan(
-            args.project,
-            intent_lines=intent_lines,
-            progress=show_progress if interactive else None,
-        )
+        progress = show_progress if interactive else None
+        if args.all_projects:
+            report = cloud_run.scan_all(progress=progress, intent_lines=intent_lines)
+        else:
+            report = cloud_run.scan(
+                args.project,
+                services=args.service,
+                progress=progress,
+                intent_lines=intent_lines,
+            )
     finally:
         if interactive:
             print("\r\033[2K", end="", file=sys.stderr, flush=True)
     if args.json:
         print(json.dumps(report))
+    elif args.all_projects:
+        _print_all(report)
     else:
         _print_report(report)
     return 0 if report["coverage"]["status"] == "complete" else 1

@@ -59,7 +59,7 @@ def _gcloud_diagnostic(stderr, returncode):
     if "SERVICE_DISABLED" in message or "API has not been used" in message:
         return (
             "Google Cloud reports the API is disabled or has never been used. "
-            "Check the project's Cloud Run API status."
+            "Check the status of the API used by this command."
         )
     if "UNAUTHENTICATED" in message or any(
         phrase in message.lower()
@@ -87,7 +87,7 @@ def _gcloud_diagnostic(stderr, returncode):
     return f"gcloud exited with code {returncode}. Inspect the full error locally."
 
 
-def _read(project, args, output_format):
+def _read(args, output_format):
     # Keep credentials inside gcloud. Never relay its raw output or errors.
     env = {
         **os.environ,
@@ -98,7 +98,7 @@ def _read(project, args, output_format):
         "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
         "CLOUDSDK_CORE_LOG_HTTP": "false",
     }
-    command = ["gcloud", "run", "services", *args, f"--project={project}"]
+    command = ["gcloud", *args]
     try:
         result = subprocess.run(
             [
@@ -139,6 +139,15 @@ class Scan:
     findings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
+    def coverage(self):
+        return {
+            "status": "incomplete" if self.errors else "complete",
+            "listed": self.listed,
+            "checked": self.checked,
+            "errors": self.errors[:REPORT_LIMIT],
+            "errors_omitted": max(0, len(self.errors) - REPORT_LIMIT),
+        }
+
     def report(self):
         findings = sorted(
             self.findings, key=lambda item: (item["intentional"], item["id"])
@@ -147,13 +156,7 @@ class Scan:
             "schema_version": 1,
             "project": self.project,
             "check": RULE,
-            "coverage": {
-                "status": "incomplete" if self.errors else "complete",
-                "listed": self.listed,
-                "checked": self.checked,
-                "errors": self.errors[:REPORT_LIMIT],
-                "errors_omitted": max(0, len(self.errors) - REPORT_LIMIT),
-            },
+            "coverage": self.coverage(),
             "findings": findings[:REPORT_LIMIT],
             "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
         }
@@ -166,6 +169,8 @@ class Scan:
 
 
 def _service_id(metadata):
+    if not isinstance(metadata, dict):
+        raise ReadError("Missing service metadata.")
     labels = metadata.get("labels")
     region = labels.get(LOCATION) if isinstance(labels, dict) else None
     name = metadata.get("name")
@@ -250,7 +255,15 @@ def _evidence(project, region, name, annotations):
     if disabled != "false":
         raise ReadError("Unrecognized Invoker IAM setting.")
     policy, warned = _read(
-        project, ["get-iam-policy", name, f"--region={region}"], "json(bindings,etag)"
+        [
+            "run",
+            "services",
+            "get-iam-policy",
+            name,
+            f"--region={region}",
+            f"--project={project}",
+        ],
+        "json(bindings,etag)",
     )
     if warned:
         raise ReadError("gcloud warned while reading the service policy.")
@@ -258,7 +271,7 @@ def _evidence(project, region, name, annotations):
     return {"ingress": ingress, "invocation": grant} if grant else None
 
 
-def _collect(project, progress):
+def _collect(project, progress, services_requested=()):
     result = Scan(project)
     if project.isdecimal():
         result.error(
@@ -271,12 +284,40 @@ def _collect(project, progress):
     if progress:
         progress("Discovering Cloud Run services…")
     try:
-        services, warned = _read(project, ["list"], SERVICE_FORMAT)
+        args = ["run", "services", "list", f"--project={project}"]
+        if services_requested:
+            names = sorted({selector.split("/")[-1] for selector in services_requested})
+            args.append(
+                "--filter=" + " OR ".join(f"metadata.name={name}" for name in names)
+            )
+        services, warned = _read(args, SERVICE_FORMAT)
         if not isinstance(services, list):
             raise ReadError("Expected a list of services.")
     except ReadError as exc:
         result.error(project, exc)
         return result
+
+    if services_requested:
+        selected = []
+        matched = set()
+        for service in services:
+            metadata = service.get("metadata") if isinstance(service, dict) else None
+            try:
+                region, name = _service_id(metadata)
+            except ReadError:
+                result.error(
+                    project, "Could not identify a service in the filtered inventory."
+                )
+                continue
+            selectors = {name, f"{region}/{name}"}.intersection(services_requested)
+            if selectors:
+                matched.update(selectors)
+                selected.append(service)
+        for selector in sorted(set(services_requested) - matched):
+            result.error(
+                selector, "Requested service was not observed in the inventory."
+            )
+        services = selected
 
     result.listed = len(services)
     if warned:
@@ -287,8 +328,6 @@ def _collect(project, progress):
         resource = project
         try:
             metadata = service.get("metadata") if isinstance(service, dict) else None
-            if not isinstance(metadata, dict):
-                raise ReadError("Missing service metadata.")
             region, name = _service_id(metadata)
             resource = f"projects/{project}/locations/{region}/services/{name}"
             evidence = _evidence(project, region, name, metadata.get("annotations", {}))
@@ -312,24 +351,107 @@ def _collect(project, progress):
     return result
 
 
+def _review(result, intentional_ids):
+    for finding in result.findings:
+        finding["intentional"] = finding["id"] in intentional_ids
+    return {finding["id"] for finding in result.findings if finding["intentional"]}
+
+
+def _add_unmatched(report, lines, matched):
+    unmatched = [
+        line for line, finding_id in lines.items() if finding_id not in matched
+    ]
+    if unmatched:
+        report["intent_review"] = {
+            "unmatched_lines": unmatched[:REPORT_LIMIT],
+            "lines_omitted": max(0, len(unmatched) - REPORT_LIMIT),
+        }
+
+
 def scan(
     project,
     intentional_ids: frozenset[str] = frozenset(),
     *,
     progress: Callable[[str], None] | None = None,
     intent_lines: dict[int, str] | None = None,
+    services=(),
 ):
-    result = _collect(project, progress)
-    lines = intent_lines or {}
-    intentional_ids = intentional_ids.union(lines.values())
-    found = {finding["id"] for finding in result.findings}
-    for finding in result.findings:
-        finding["intentional"] = finding["id"] in intentional_ids
+    result = _collect(project, progress, services)
+    lines = {}
+    for line, key in (intent_lines or {}).items():
+        # Keep malformed entries visible, but ignore decisions outside this scope.
+        parts = key.split("/")
+        if (
+            len(parts) == 6
+            and parts[0] == f"{RULE}:projects"
+            and parts[2] == "locations"
+            and parts[4] == "services"
+        ):
+            _, owner, _, region, _, name = parts
+            if owner != project or (
+                services and name not in services and f"{region}/{name}" not in services
+            ):
+                continue
+        lines[line] = key
+    matched = _review(result, intentional_ids.union(lines.values()))
     report = result.report()
-    unmatched = [line for line, finding_id in lines.items() if finding_id not in found]
-    if unmatched:
-        report["intent_review"] = {
-            "unmatched_lines": unmatched[:REPORT_LIMIT],
-            "lines_omitted": max(0, len(unmatched) - REPORT_LIMIT),
-        }
+    if services:
+        report["services_requested"] = sorted(set(services))
+    _add_unmatched(report, lines, matched)
+    return report
+
+
+def scan_all(*, progress=None, intent_lines=None):
+    discovery = Scan("visible projects")
+    if progress:
+        progress("Discovering visible Google Cloud projects…")
+    projects = set()
+    try:
+        inventory, warned = _read(
+            ["projects", "list", "--filter=lifecycleState=ACTIVE"], "json(projectId)"
+        )
+        if not isinstance(inventory, list):
+            raise ReadError("Expected a list of projects.")
+        for item in inventory:
+            project = item.get("projectId") if isinstance(item, dict) else None
+            if isinstance(project, str) and re.fullmatch(
+                r"[a-z0-9][a-z0-9.:-]*", project
+            ):
+                projects.add(project)
+            else:
+                discovery.error("project inventory", "Missing or invalid project ID.")
+        discovery.listed = len(projects)
+        if warned:
+            discovery.error(
+                "project inventory", "gcloud warned during project discovery."
+            )
+    except ReadError as exc:
+        discovery.error("project inventory", exc)
+
+    reports = []
+    matched = set()
+    lines = intent_lines or {}
+    expected = frozenset(lines.values())
+    for index, project in enumerate(sorted(projects), 1):
+        label = f"Project {index}/{len(projects)} · {project}"
+
+        def show_progress(message, prefix=label):
+            progress(f"{prefix} · {message}")
+
+        result = _collect(project, show_progress if progress else None)
+        matched.update(_review(result, expected))
+        reports.append(result.report())
+        if not result.errors:
+            discovery.checked += 1
+    coverage = discovery.coverage()
+    if discovery.checked != len(projects):
+        coverage["status"] = "incomplete"
+    report = {
+        "schema_version": 1,
+        "scope": "all-projects",
+        "check": RULE,
+        "coverage": coverage,
+        "projects": reports,
+    }
+    _add_unmatched(report, lines, matched)
     return report

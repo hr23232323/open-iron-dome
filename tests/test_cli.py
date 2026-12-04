@@ -468,3 +468,97 @@ def test_omitted_intentional_finding_still_matches(monkeypatch, tmp_path, capsys
     assert main([*SCAN, "--intent-file", str(intent), "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["findings_omitted"] == 1 and "intent_review" not in report
+
+
+def test_app_scope_in_non_repo_directory(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    elsewhere = service("web")
+    elsewhere["metadata"]["labels"][cloud_run.LOCATION] = "us-east1"
+    services = [
+        elsewhere,
+        service("unrelated"),
+        service("web"),
+        service("api", ingress="internal"),
+    ]
+    commands = stub_gcloud(monkeypatch, (0, services, b""), (0, {}, b""))
+    assert (
+        main(
+            [
+                *SCAN,
+                "--service",
+                "us-central1/web",
+                "--service",
+                "api",
+                "--service",
+                "typo",
+                "--json",
+            ]
+        )
+        == 1
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["listed"] == report["coverage"]["checked"] == 2
+    assert [error["resource"] for error in report["coverage"]["errors"]] == ["typo"]
+    assert [cmd[4:6] for cmd in commands[1:]] == [["web", "--region=us-central1"]]
+    assert (
+        "--filter=metadata.name=api OR metadata.name=typo OR metadata.name=web"
+        in commands[0]
+    )
+    assert not list(tmp_path.iterdir())
+
+
+def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    app = service("shop", **{"invoker-iam-disabled": "true"})
+    seen = []
+
+    def run(args, **kwargs):
+        assert kwargs["env"]["CLOUDSDK_CORE_DISABLE_USAGE_REPORTING"] == "true"
+        seen.append(args)
+        if args[1:3] == ["projects", "list"]:
+            assert "--filter=lifecycleState=ACTIVE" in args
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                b'[{"projectId":"good-project"},{"projectId":"denied-project"}]',
+                b"",
+            )
+        assert args[1:4] == ["run", "services", "list"]
+        if "--project=denied-project" in args:
+            return subprocess.CompletedProcess(args, 1, b"", b"PERMISSION_DENIED")
+        assert "--project=good-project" in args
+        return subprocess.CompletedProcess(args, 0, json.dumps([app]).encode(), b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    decisions = tmp_path / "decisions"
+    decisions.write_text(
+        f"{cloud_run.RULE}:projects/good-project/"
+        "locations/us-central1/services/shop # expected"
+    )
+    assert (
+        main(["scan", "--all-projects", "--intent-file", str(decisions), "--json"]) == 1
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert len(seen) == 3 and report["scope"] == "all-projects"
+    assert report["coverage"]["status"] == "incomplete"
+    assert (report["coverage"]["checked"], report["coverage"]["listed"]) == (1, 2)
+    failed, good = report["projects"]
+    assert failed["coverage"]["listed"] is None
+    assert good["findings"][0]["intentional"] and "intent_review" not in report
+
+
+@pytest.mark.parametrize(
+    ("returncode", "expected", "listed"), [(0, 0, 0), (1, 1, None)]
+)
+def test_all_projects_distinguishes_empty_from_failed_discovery(
+    monkeypatch, capsys, returncode, expected, listed
+):
+    def run(args, **kwargs):
+        assert args[1:3] == ["projects", "list"]
+        return subprocess.CompletedProcess(args, returncode, b"[]", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["scan", "--all-projects", "--json"]) == expected
+    assert json.loads(capsys.readouterr().out)["coverage"]["listed"] == listed

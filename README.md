@@ -10,13 +10,15 @@ Google Cloud comes first. AWS and other providers come after.
 
 ## Run a scan
 
-From this checkout, with `uv` and an authenticated Google Cloud CLI installed:
+Run OIDome from any directory with an authenticated Google Cloud CLI. Install it once with `uv tool install git+https://github.com/hr23232323/open-iron-dome`, then choose a scope:
 
 ```sh
-uv run oidome scan --project YOUR_PROJECT_ID
+oidome scan --project YOUR_PROJECT_ID --service web --service us-central1/api
+oidome scan --project YOUR_PROJECT_ID
+oidome scan --all-projects
 ```
 
-To run it without cloning, use `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome scan --project YOUR_PROJECT_ID`.
+For an app, list its Cloud Run services. A bare name matches across regions. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. The report identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
 
 Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
 
@@ -40,6 +42,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | `oidome` CLI runs from a checkout | | | ✅ | |
 | **Google Cloud** | | | | |
 | Exposure: Cloud Run unrestricted ingress and public Invoker settings | | | ✅ | |
+| On-demand Cloud Run checks for selected services, a project or all visible projects | | | ✅ | |
 | Exposure: public Storage buckets | | ○ | | |
 | Remember intentional exposures by finding ID | | | ✅ | |
 | Access: service accounts with keys or broad roles | ○ | | | |
@@ -61,7 +64,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 
 ## Built for agents
 
-Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check Cloud Run exposure in project PROJECT_ID using this repo. Ask me before marking anything expected.” The agent runs the CLI, compares the findings with your deployment code, and records the decisions you confirm. You can also copy the `oidome-review` folder into your agent's skills directory.
+Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check Cloud Run exposure across all my visible projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. You can also copy the `oidome-review` folder into your agent's skills directory.
 
 ## Principles
 
