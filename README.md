@@ -43,9 +43,11 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | **Google Cloud** | | | | |
 | Exposure: Cloud Run unrestricted ingress and public Invoker settings | | | ✅ | |
 | On-demand Cloud Run checks for selected services, a project or all visible projects | | | ✅ | |
-| Exposure: public Storage buckets | | ○ | | |
 | Remember intentional exposures by finding ID | | | ✅ | |
-| Access: service accounts with keys or broad roles | ○ | | | |
+| Runtime identity: what a public Cloud Run service's account can do | | ○ | | |
+| Access: service account keys | ○ | | | |
+| Access: accounts and people with broad project roles | ○ | | | |
+| Exposure: public Storage buckets | ○ | | | |
 | Changes: recent keys, role grants and public access | ○ | | | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
@@ -74,6 +76,7 @@ Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) 
 
 ## Docs
 
+- [Coverage plan](docs/coverage.md): what is checked, in what order, and the known gaps
 - [Design](docs/design.md): how the CLI and skills fit together
 - [AGENTS.md](AGENTS.md): rules for agents working in this repo
 - [Contributing](CONTRIBUTING.md): rules for humans

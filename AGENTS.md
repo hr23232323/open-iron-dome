@@ -32,6 +32,7 @@ Code lives in `src/oidome/`, tests in `tests/`.
 - Keep it simple. Don't abstract early. Don't optimize early.
 - Ask instead of assuming when context is missing.
 - One small, logical commit per change.
+- One area at a time. Follow the order in [docs/coverage.md](docs/coverage.md). Don't start a new resource type until the current one has run on a real project and its gaps are written there. When you find a gap, record it there first.
 - Keep docs short, and update them in the same commit as the code they describe.
 - Keep the README roadmap honest. When a feature changes stage, move its row in the same commit. Only mark something ✅ if a user can run it today.
 - Keep product copy and promises cloud-agnostic. Name a provider only where something is specific to it, such as a roadmap row or a permissions list.
