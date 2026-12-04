@@ -19,6 +19,26 @@ SERVICE_FORMAT = (
 REPORT_LIMIT = 100
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
+# Principals that make a grant public. allAuthenticatedUsers is any Google account.
+PUBLIC_MEMBERS = ("allUsers", "allAuthenticatedUsers")
+# Predefined roles that include run.routes.invoke. Custom roles are not covered.
+INVOKE_ROLES = frozenset(
+    {
+        "roles/run.invoker",
+        "roles/run.servicesInvoker",
+        "roles/run.developer",
+        "roles/run.admin",
+        "roles/editor",
+        "roles/owner",
+    }
+)
+# gcloud prints this on every command when it impersonates a service account,
+# which is how many people use read-only credentials. It says nothing about
+# whether the read was complete, so it is the one warning that is ignored.
+IMPERSONATION_NOTICE = re.compile(
+    rb"WARNING: This command is using service account impersonation\. "
+    rb"All API calls will be executed as \[[^\]\n]*\]\.\s*"
+)
 
 
 class ReadError(Exception):
@@ -105,7 +125,7 @@ def _read(project, args, output_format):
     except (ValueError, UnicodeError):
         raise ReadError("gcloud returned invalid JSON.") from None
     # A global list can succeed while warning on stderr about unreachable regions.
-    return data, bool(result.stderr.strip())
+    return data, bool(IMPERSONATION_NOTICE.sub(b"", result.stderr).strip())
 
 
 @dataclass
@@ -152,19 +172,21 @@ def _service_id(metadata):
     return region, name
 
 
-def _has_public_invoker(policy):
+def _public_grant(policy):
+    """Return "<member> has <role>" for a public grant that allows invocation."""
     if not isinstance(policy, dict) or not isinstance(policy.get("bindings", []), list):
         raise ReadError("Invalid IAM policy.")
     for binding in policy.get("bindings", []):
         if not isinstance(binding, dict) or not isinstance(binding.get("role"), str):
             raise ReadError("Invalid IAM binding.")
-        if binding["role"] == "roles/run.invoker" and "condition" not in binding:
+        if binding["role"] in INVOKE_ROLES and "condition" not in binding:
             members = binding.get("members")
             if not isinstance(members, list):
                 raise ReadError("Missing IAM members.")
-            if "allUsers" in members:
-                return True
-    return False
+            for member in PUBLIC_MEMBERS:
+                if member in members:
+                    return f"{member} has {binding['role']}"
+    return None
 
 
 def _evidence(project, region, name, annotations):
@@ -185,9 +207,8 @@ def _evidence(project, region, name, annotations):
     )
     if warned:
         raise ReadError("gcloud warned while reading the service policy.")
-    if _has_public_invoker(policy):
-        return {"ingress": ingress, "invocation": "allUsers has roles/run.invoker"}
-    return None
+    grant = _public_grant(policy)
+    return {"ingress": ingress, "invocation": grant} if grant else None
 
 
 def scan(

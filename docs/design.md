@@ -31,12 +31,12 @@ Call an exposure new only if the earlier scan covered it. Otherwise call it firs
 
 Google Cloud is the first provider. Other clouds will emit the same findings format.
 
-For Cloud Run, report the ingress setting alongside the evidence for unauthenticated invocation. That evidence can be a disabled Invoker IAM check or an Invoker grant to `allUsers`. Describe what the platform allows. The app may still require its own login. See Google's [public access](https://docs.cloud.google.com/run/docs/authenticating/public) and [ingress](https://docs.cloud.google.com/run/docs/securing/ingress) guides.
+For Cloud Run, report the ingress setting alongside the evidence for unauthenticated invocation. That evidence can be a disabled Invoker IAM check, or a grant of any predefined role that includes `run.routes.invoke` to `allUsers` or `allAuthenticatedUsers`. Custom roles are not read. Describe what the platform allows. The app may still require its own login. See Google's [public access](https://docs.cloud.google.com/run/docs/authenticating/public) and [ingress](https://docs.cloud.google.com/run/docs/securing/ingress) guides.
 
 The Cloud Run check uses the signed-in Google Cloud CLI to list services across regions and get service IAM policies. It needs `run.services.list` and `run.services.getIamPolicy`. The scanner disables gcloud prompts, usage reporting, update checks and file logging for these calls. It never requests a token itself.
 
-The report includes up to 100 findings and 100 coverage errors, with separate counts for omitted entries. A failed inventory read leaves the listed count unknown. A warning during discovery marks overall coverage incomplete even when gcloud returns services.
+The report includes up to 100 findings and 100 coverage errors, with separate counts for omitted entries. A failed inventory read leaves the listed count unknown. A warning during discovery marks overall coverage incomplete even when gcloud returns services. The one warning ignored is gcloud's notice that it is impersonating a service account, because it appears on every command and says nothing about the read.
 
-## Open questions
+## Running before a PyPI release
 
-- **How do agents run the CLI before a PyPI release?**
+Agents and people can run the CLI straight from GitHub with `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome`. Skills should pin a tag or commit once releases exist.

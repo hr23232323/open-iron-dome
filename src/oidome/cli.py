@@ -47,11 +47,14 @@ def _print_findings(findings, color):
     for finding in findings:
         _, region, _, name = finding["resource"].rsplit("/", 3)
         review = "intentional" if finding["intentional"] else "needs review"
-        invocation = finding["evidence"]["invocation"]
-        reason = {
-            "allUsers has roles/run.invoker": "Everyone has the Invoker role",
-            "Invoker IAM check disabled": "Invoker IAM check is off",
-        }.get(invocation, invocation)
+        reason = finding["evidence"]["invocation"]
+        for raw, friendly in (
+            ("Invoker IAM check disabled", "Invoker IAM check is off"),
+            ("allUsers has", "Everyone has"),
+            ("allAuthenticatedUsers has", "Any Google account has"),
+            ("has roles/run.invoker", "has the Invoker role"),
+        ):
+            reason = reason.replace(raw, friendly)
         rows.append((name, region, reason, review))
 
     widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]

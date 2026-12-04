@@ -16,9 +16,11 @@ From this checkout, with `uv` and an authenticated Google Cloud CLI installed:
 uv run oidome scan --project YOUR_PROJECT_ID
 ```
 
+To run it without cloning, use `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome scan --project YOUR_PROJECT_ID`.
+
 Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
 
-The first check looks for Cloud Run services with unrestricted ingress and either a disabled Invoker IAM check or an unconditional service-level Invoker grant to `allUsers`. It reads configuration. Application login, inherited roles and load balancer routes are outside its scope.
+The first check looks for Cloud Run services with unrestricted ingress and either a disabled Invoker IAM check or an unconditional service-level grant that lets `allUsers` or `allAuthenticatedUsers` (any Google account) invoke it. It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope.
 
 In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
 

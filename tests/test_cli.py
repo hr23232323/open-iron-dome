@@ -96,6 +96,80 @@ def test_scan_evaluates_service_settings(monkeypatch, capsys):
     assert all("--region=us-central1" in args for args in commands[1:])
 
 
+@pytest.mark.parametrize(
+    ("member", "role", "reason"),
+    [
+        (
+            "allAuthenticatedUsers",
+            "roles/run.invoker",
+            "Any Google account has the Invoker role",
+        ),
+        (
+            "allUsers",
+            "roles/run.servicesInvoker",
+            "Everyone has roles/run.servicesInvoker",
+        ),
+        ("allUsers", "roles/run.admin", "Everyone has roles/run.admin"),
+        (
+            "allAuthenticatedUsers",
+            "roles/editor",
+            "Any Google account has roles/editor",
+        ),
+    ],
+)
+def test_any_public_grant_that_allows_invocation_is_a_finding(
+    monkeypatch, capsys, member, role, reason
+):
+    monkeypatch.setenv("COLUMNS", "200")
+    policy = {"bindings": [{"role": role, "members": ["user:a@example.com", member]}]}
+    responses = [(0, [service("worker")], b""), (0, policy, b"")]
+    stub_gcloud(monkeypatch, *responses)
+    assert main([*SCAN, "--json"]) == 0
+    evidence = json.loads(capsys.readouterr().out)["findings"][0]["evidence"]
+    assert evidence["invocation"] == f"{member} has {role}"
+    stub_gcloud(monkeypatch, *responses)
+    assert main(SCAN) == 0
+    assert reason in capsys.readouterr().out
+
+
+def test_private_and_non_invoking_grants_are_not_findings(monkeypatch, capsys):
+    bindings = [
+        {"role": "roles/run.invoker", "members": ["user:a@example.com"]},
+        {"role": "roles/run.viewer", "members": ["allUsers"]},
+    ]
+    stub_gcloud(
+        monkeypatch, (0, [service("worker")], b""), (0, {"bindings": bindings}, b"")
+    )
+    assert main([*SCAN, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["checked"] == 1 and not report["findings"]
+
+
+def test_impersonation_notice_does_not_reduce_coverage(monkeypatch, capsys):
+    notice = (
+        b"WARNING: This command is using service account impersonation. All API "
+        b"calls will be executed as [reader@example-project.iam.gserviceaccount.com]."
+        b"\n"
+    )
+    policy = {"bindings": [{"role": "roles/run.invoker", "members": ["allUsers"]}]}
+    stub_gcloud(monkeypatch, (0, [service("worker")], notice), (0, policy, notice))
+    assert main([*SCAN, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["status"] == "complete"
+    assert len(report["findings"]) == 1
+
+
+def test_other_warnings_still_reduce_coverage(monkeypatch, capsys):
+    notice = (
+        b"WARNING: This command is using service account impersonation. All API "
+        b"calls will be executed as [reader@example-project.iam.gserviceaccount.com]."
+        b"\nWARNING: something else\n"
+    )
+    stub_gcloud(monkeypatch, (0, [], notice))
+    assert main([*SCAN, "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["coverage"]["status"] == "incomplete"
+
+
 def test_failed_policy_preserves_findings_and_redacts_errors(monkeypatch, capsys):
     services = [
         service("worker"),
