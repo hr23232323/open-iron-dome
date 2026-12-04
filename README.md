@@ -24,7 +24,7 @@ Use the **ID** column in the Google Cloud Console project picker. When gcloud re
 
 The first check looks for Cloud Run services with unrestricted ingress and either a disabled Invoker IAM check or an unconditional service-level grant that lets `allUsers` or `allAuthenticatedUsers` (any Google account) invoke it. It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope.
 
-In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status, with the last deploy date and runtime account under each. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
+In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status, with the last deploy date and runtime account under each. A public service whose account has Owner or Editor on the project is listed first. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
 
 Terminal colors highlight coverage and findings that need review. Set `NO_COLOR=1` for monochrome.
 
@@ -44,8 +44,8 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Exposure: Cloud Run unrestricted ingress and public Invoker settings | | | ✅ | |
 | On-demand Cloud Run checks for selected services, a project or all visible projects | | | ✅ | |
 | Remember intentional exposures by finding ID | | | ✅ | |
-| Runtime identity: what a public Cloud Run service's account can do | | ○ | | |
-| Access: service account keys | ○ | | | |
+| Runtime identity: what a public Cloud Run service's account can do | | | ✅ | |
+| Access: service account keys | | ○ | | |
 | Access: accounts and people with broad project roles | ○ | | | |
 | Exposure: public Storage buckets | ○ | | | |
 | Changes: recent keys, role grants and public access | ○ | | | |

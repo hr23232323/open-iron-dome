@@ -39,7 +39,7 @@ def service(name, **annotations):
     }
 
 
-def stub_gcloud(monkeypatch, *responses):
+def stub_gcloud(monkeypatch, *responses, project_policy=(0, {"bindings": []}, b"")):
     pending = iter(responses)
     commands = []
 
@@ -50,6 +50,13 @@ def stub_gcloud(monkeypatch, *responses):
         assert env["CLOUDSDK_CORE_DISABLE_FILE_LOGGING"] == "true"
         assert env["CLOUDSDK_CORE_LOG_HTTP"] == "false"
         assert "--quiet" in args
+        if args[1:3] == ["projects", "get-iam-policy"]:
+            # The runtime identity read. Not counted among the Cloud Run commands.
+            assert args[3] == "example-project"
+            code, data, err = project_policy
+            return subprocess.CompletedProcess(
+                args, code, json.dumps(data).encode(), err
+            )
         assert "--project=example-project" in args
         assert args[:3] == ["gcloud", "run", "services"]
         assert args[3] in {"list", "get-iam-policy"}
@@ -327,9 +334,10 @@ def test_progress_precedes_reads_and_respects_output_mode(
     if tty and not as_json:
         assert "Discovering Cloud Run services" in updates[0]
         assert "Checking Cloud Run service 1/2" in updates[1]
-        assert "Checking Cloud Run service 2/2" in output.err
+        assert "Checking Cloud Run service 2/2" in updates[2]
+        assert "Reading project roles" in updates[2]
     else:
-        assert updates == ["", ""] and not output.err
+        assert updates == ["", "", ""] and not output.err
     if as_json:
         assert json.loads(output.out)["coverage"]["checked"] == 1
 
@@ -440,6 +448,7 @@ def test_service_context_uses_only_inventory(monkeypatch, capsys, account, defau
         "last_ready_transition_at": "2024-11-29T10:00:00Z",
         "runtime_service_account": account,
         "uses_default_compute_account": default,
+        "runtime_account_project_roles": [] if account else None,
     }
 
 
@@ -489,6 +498,8 @@ def test_all_projects_text_lists_quiet_projects_on_one_line(
             return subprocess.CompletedProcess(
                 args, 0, json.dumps(inventory).encode(), b""
             )
+        if args[1:3] == ["projects", "get-iam-policy"]:
+            return subprocess.CompletedProcess(args, 0, b'{"bindings": []}', b"")
         if "--project=off" in args:
             return subprocess.CompletedProcess(args, 1, b"", api_off("off"))
         services = [app] if "--project=app" in args else []
@@ -596,6 +607,9 @@ def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
                 b'[{"projectId":"good-project"},{"projectId":"denied-project"}]',
                 b"",
             )
+        if args[1:3] == ["projects", "get-iam-policy"]:
+            assert args[3] == "good-project"
+            return subprocess.CompletedProcess(args, 0, b'{"bindings": []}', b"")
         assert args[1:4] == ["run", "services", "list"]
         if "--project=denied-project" in args:
             return subprocess.CompletedProcess(args, 1, b"", b"PERMISSION_DENIED")
@@ -612,7 +626,7 @@ def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
         main(["scan", "--all-projects", "--intent-file", str(decisions), "--json"]) == 1
     )
     report = json.loads(capsys.readouterr().out)
-    assert len(seen) == 3 and report["scope"] == "all-projects"
+    assert len(seen) == 4 and report["scope"] == "all-projects"
     assert report["coverage"]["status"] == "incomplete"
     assert (report["coverage"]["checked"], report["coverage"]["listed"]) == (1, 2)
     failed, good = report["projects"]
@@ -708,3 +722,83 @@ def test_all_projects_stays_complete_when_some_have_no_cloud_run_api(
     assert (report["coverage"]["checked"], report["coverage"]["listed"]) == (2, 2)
     enabled = {p["project"]: p["coverage"]["api_enabled"] for p in report["projects"]}
     assert enabled == {"app-project": True, "empty-project": False}
+
+
+def with_account(app, account):
+    app["spec"] = {"template": {"spec": {"serviceAccountName": account}}}
+    return app
+
+
+DEFAULT_ACCOUNT = "123456789012-compute@developer.gserviceaccount.com"
+OWN_ACCOUNT = "web@example-project.iam.gserviceaccount.com"
+
+
+def test_public_service_running_with_a_broad_role_is_high_severity(monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "200")
+    public = {"invoker-iam-disabled": "true"}
+    services = [
+        with_account(service("api", **public), OWN_ACCOUNT),
+        with_account(service("web", **public), DEFAULT_ACCOUNT),
+    ]
+    policy = {
+        "bindings": [
+            {"role": "roles/editor", "members": [f"serviceAccount:{DEFAULT_ACCOUNT}"]},
+            {
+                "role": "roles/datastore.user",
+                "members": [
+                    f"serviceAccount:{DEFAULT_ACCOUNT}",
+                    f"serviceAccount:{OWN_ACCOUNT}",
+                    "user:someone@example.test",
+                ],
+            },
+            {"role": "not a role", "members": [f"serviceAccount:{OWN_ACCOUNT}"]},
+        ]
+    }
+    stub_gcloud(monkeypatch, (0, services, b""), project_policy=(0, policy, b""))
+    assert main([*SCAN, "--json"]) == 0
+    web, api = json.loads(capsys.readouterr().out)["findings"]
+    assert web["resource"].endswith("/web") and web["severity"] == "high"
+    assert web["context"]["runtime_account_project_roles"] == [
+        "roles/editor",
+        "roles/datastore.user",
+    ]
+    assert "dedicated service account" in web["next_step"]
+    assert api["severity"] == "info"
+    assert api["context"]["runtime_account_project_roles"] == ["roles/datastore.user"]
+
+    stub_gcloud(monkeypatch, (0, services, b""), project_policy=(0, policy, b""))
+    assert main(SCAN) == 0
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "default compute account, which has Editor on the project" in flat
+    assert "runs as web “Needs review”" in flat
+
+
+def test_unreadable_project_policy_keeps_findings_and_marks_coverage(
+    monkeypatch, capsys
+):
+    app = with_account(service("web", **{"invoker-iam-disabled": "true"}), OWN_ACCOUNT)
+    stub_gcloud(
+        monkeypatch, (0, [app], b""), project_policy=(1, {}, b"PERMISSION_DENIED")
+    )
+    assert main([*SCAN, "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    finding = report["findings"][0]
+    assert finding["context"]["runtime_account_project_roles"] is None
+    assert finding["severity"] == "info"
+    error = report["coverage"]["errors"][0]
+    assert error["resource"] == "projects/example-project IAM policy"
+    assert error["debug_command"].startswith(
+        "gcloud projects get-iam-policy example-project"
+    )
+
+
+def test_project_policy_is_not_read_when_nothing_is_public(monkeypatch, capsys):
+    # With no project policy to hand out, the stub fails if one is requested.
+    stub_gcloud(
+        monkeypatch,
+        (0, [service("private")], b""),
+        (0, {"bindings": []}, b""),
+        project_policy=None,
+    )
+    assert main([*SCAN, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["findings"] == []

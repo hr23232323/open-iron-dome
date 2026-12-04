@@ -7,8 +7,8 @@ OIDome grows one area at a time, in the order below. An area is done when it has
 | # | Area | Stage | The question it answers |
 |---|---|---|---|
 | 1 | Cloud Run exposure | Alpha | Which services can anyone on the internet call? |
-| 2 | Cloud Run runtime identity | Next | What could a public service do to the project if it were taken over? |
-| 3 | Service account keys | Backlog | Which accounts have long-lived keys someone could have copied? |
+| 2 | Cloud Run runtime identity | Alpha | What could a public service do to the project if it were taken over? |
+| 3 | Service account keys | Next | Which accounts have long-lived keys someone could have copied? |
 | 4 | Project access | Backlog | Which accounts and people hold broad roles on the project? |
 | 5 | Storage bucket exposure | Backlog | Which buckets can anyone read or list? |
 | 6 | Recent changes | Backlog | Which keys, grants and public settings changed, and who changed them? |
@@ -25,8 +25,12 @@ Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and 
 - Custom domains are not listed. Only the `run.app` addresses are.
 - Services that were checked and are not public are counted but not named.
 - Whether the app has its own login is not checked.
-- Every finding has the same severity.
 
 ### 2. Cloud Run runtime identity
 
-- Not built yet. Today a finding names the runtime account and says whether it is the default compute account. It does not say what that account can do.
+Each public service's finding lists its runtime account's project roles. Severity is high when they include Owner or Editor.
+
+- Only project-level roles are read. Roles inherited from a folder or organization, and grants on single resources, are not.
+- Only Owner and Editor raise severity. Other powerful roles, such as one that can change IAM, do not yet.
+- Roles are read only for public services. A private service running as Editor is not reported.
+- Marking a finding intentional accepts the exposure and the identity together. They can't be decided separately.

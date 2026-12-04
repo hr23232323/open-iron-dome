@@ -67,10 +67,17 @@ def _detail(context):
         parts.append(f"last deployed {ready_at[:10]}")
     account = context.get("runtime_service_account")
     name = account.partition("@")[0] if isinstance(account, str) else ""
+    roles = context.get("runtime_account_project_roles") or []
+    broad = "Owner" if "roles/owner" in roles else "Editor"
+    power = (
+        f", which has {broad} on the project"
+        if {"roles/owner", "roles/editor"}.intersection(roles)
+        else ""
+    )
     if context.get("uses_default_compute_account"):
-        parts.append("runs as the default compute account")
+        parts.append(f"runs as the default compute account{power}")
     elif re.fullmatch(r"[a-z0-9-]+", name):
-        parts.append(f"runs as {name}")
+        parts.append(f"runs as {name}{power}")
     return " · ".join(parts)
 
 
@@ -78,6 +85,7 @@ def _print_findings(findings, color):
     headers = ("Service", "Region", "Why it matched", "Review")
     rows = []
     details = []
+    high = []
     for finding in findings:
         _, region, _, name = finding["resource"].rsplit("/", 3)
         review = "intentional" if finding["intentional"] else "needs review"
@@ -91,6 +99,7 @@ def _print_findings(findings, color):
             reason = reason.replace(raw, friendly)
         rows.append((name, region, reason, review))
         details.append(_detail(finding.get("context", {})))
+        high.append(finding["severity"] == "high")
 
     widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
     available = max(24, shutil.get_terminal_size().columns - 6)
@@ -113,13 +122,14 @@ def _print_findings(findings, color):
     print_row(headers)
     print("  ".join("-" * width for width in widths))
     table_width = sum(widths) + 2 * (len(widths) - 1)
-    for row, detail in zip(rows, details, strict=True):
+    for row, detail, is_high in zip(rows, details, high, strict=True):
         print_row(row)
         if detail:
             lines = textwrap.wrap(
                 detail, table_width, initial_indent="  ", subsequent_indent="  "
             )
-            print("\n".join(_tint(line, "2", color) for line in lines))
+            tone = "33" if is_high else "2"
+            print("\n".join(_tint(line, tone, color) for line in lines))
 
 
 def _print_report(report, hint=True):

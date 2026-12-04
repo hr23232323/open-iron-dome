@@ -17,6 +17,16 @@ LAST_MODIFIER = "serving.knative.dev/lastModifier"
 URLS = "run.googleapis.com/urls"
 RUN_URL = re.compile(r"https://[a-z0-9.-]+\.run\.app/?")
 REASON_LIMIT = 200
+# Project roles that let an account change almost anything. A public service
+# running as one of these hands that power to whoever takes the service over.
+BROAD_ROLES = ("roles/owner", "roles/editor")
+BROAD_NEXT_STEP = (
+    "Run this service as a dedicated service account with only the roles it needs."
+)
+ROLE_NAME = re.compile(
+    r"(?:roles|projects/[a-z0-9.:-]+/roles|organizations/[0-9]+/roles)/[A-Za-z0-9_.]+"
+)
+ROLE_LIMIT = 20
 SERVICE_FORMAT = (
     f'json(metadata.name,metadata.labels."{LOCATION}",'
     f'metadata.annotations."{INGRESS}",metadata.annotations."{INVOKER_DISABLED}",'
@@ -177,7 +187,12 @@ class Scan:
 
     def report(self):
         findings = sorted(
-            self.findings, key=lambda item: (item["intentional"], item["id"])
+            self.findings,
+            key=lambda item: (
+                item["intentional"],
+                item["severity"] != "high",
+                item["id"],
+            ),
         )
         return {
             "schema_version": 1,
@@ -308,6 +323,55 @@ def _evidence(project, region, name, annotations):
     return {"ingress": ingress, "invocation": grant} if grant else None
 
 
+def _project_roles(project):
+    """Map each member of the project IAM policy to its project-level roles."""
+    policy, warned = _read(["projects", "get-iam-policy", project], "json(bindings)")
+    if warned:
+        raise ReadError("gcloud warned while reading the project IAM policy.")
+    if not isinstance(policy, dict) or not isinstance(policy.get("bindings", []), list):
+        raise ReadError("Invalid project IAM policy.")
+    roles = {}
+    for binding in policy.get("bindings", []):
+        if (
+            not isinstance(binding, dict)
+            or not isinstance(binding.get("role"), str)
+            or not isinstance(binding.get("members"), list)
+        ):
+            raise ReadError("Invalid project IAM binding.")
+        if ROLE_NAME.fullmatch(binding["role"]):
+            for member in binding["members"]:
+                if isinstance(member, str):
+                    roles.setdefault(member, set()).add(binding["role"])
+    return roles
+
+
+def _add_runtime_roles(result, progress):
+    """Say what each public service's runtime account can do to the project."""
+    if not result.findings:
+        return
+    if progress:
+        progress("Reading project roles of runtime accounts…")
+    try:
+        roles = _project_roles(result.project)
+    except ReadError as exc:
+        result.error(f"projects/{result.project} IAM policy", exc)
+        roles = None
+    for finding in result.findings:
+        account = finding["context"]["runtime_service_account"]
+        held = None
+        if roles is not None and account:
+            held = sorted(
+                roles.get(f"serviceAccount:{account}", ()),
+                key=lambda role: (role not in BROAD_ROLES, role),
+            )
+        finding["context"]["runtime_account_project_roles"] = (
+            None if held is None else held[:ROLE_LIMIT]
+        )
+        if held and any(role in held for role in BROAD_ROLES):
+            finding["severity"] = "high"
+            finding["next_step"] = BROAD_NEXT_STEP
+
+
 def _collect(project, progress, services_requested=()):
     result = Scan(project)
     if project.isdecimal():
@@ -390,6 +454,7 @@ def _collect(project, progress, services_requested=()):
                     "next_step": NEXT_STEP,
                 }
             )
+    _add_runtime_roles(result, progress)
     return result
 
 

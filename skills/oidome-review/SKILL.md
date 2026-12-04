@@ -20,7 +20,7 @@ Exit codes: **0** the scan was complete, which does not mean nothing is exposed.
 ## 2. Read the report
 
 - `coverage`: read this first. `errors` lists each failed read with a `reason` and often a `debug_command` the owner can run. `api_enabled: false` means the Cloud Run API is off, so the project has no services.
-- `findings`: each is a service open to the internet. `intentional` says whether the owner already confirmed it, and `intent_reason` holds their reason. `evidence` says why it is public. `context` holds `urls`, the last deploy time and modifier, and the runtime service account.
+- `findings`: each is a service open to the internet. `intentional` says whether the owner already confirmed it, and `intent_reason` holds their reason. `evidence` says why it is public. `context` holds `urls`, the last deploy time and modifier, and the runtime service account with its project roles. `severity` is `high` or `info`.
 - `findings_omitted`: findings cut from a long report.
 - `intent_review.unmatched_lines`: lines of the decision file that matched no finding. Absent when every line matched.
 - With `--all-projects`, `projects` holds one report per project.
@@ -33,9 +33,7 @@ Start with findings where `intentional` is false.
 
 - **Access.** Say whether anyone can call it (`allUsers`, or "Invoker IAM check disabled", which skips the permission check entirely) or any Google account can (`allAuthenticatedUsers`). Public invocation does not mean the app has no login of its own.
 - **Callers.** Use deployment config and caller code when available. Search for every address in `context.urls` and for custom domains. A browser calling a service explains why it needs a route, not that it should skip authentication.
-- **Runtime identity.** A public service is as dangerous as the account it runs as. Flag `uses_default_compute_account: true`, including on intentional findings. Name a role such as Editor only after reading the account's project roles:
-  `gcloud projects get-iam-policy PROJECT_ID --flatten='bindings[].members' --filter='bindings.members:serviceAccount:ACCOUNT' --format='value(bindings.role)'`
-  No output means no project-level roles. Grants on individual resources are not shown.
+- **Runtime identity.** A public service is as dangerous as the account it runs as. `context.runtime_account_project_roles` lists that account's project roles, and `severity` is `high` when they include Owner or Editor. Raise high findings first, including intentional ones, and name the roles. An empty list means no project-level roles; grants on single resources are not shown. `null` means the project policy could not be read, so check `coverage.errors`.
 - **Use.** An old deploy time or a missing repo reference does not show a service is unused. Recent requests do. This counts them by method, status, address and client, without query strings, which can carry tokens:
   `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="NAME" AND httpRequest.requestMethod:*' --project=PROJECT_ID --freshness=7d --limit=300 --format='value(httpRequest.requestMethod,httpRequest.status,httpRequest.requestUrl.split("?").slice(0).join(""),httpRequest.userAgent.split("/").slice(0).join(""))' | sort | uniq -c | sort -rn | head -20`
   The addresses also reveal custom domains. No rows means no logged requests in the last 7 days. The limit covers only the newest 300, so a busy service shows a short window.
