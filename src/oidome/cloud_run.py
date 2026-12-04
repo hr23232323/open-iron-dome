@@ -47,9 +47,26 @@ IMPERSONATION_NOTICE = re.compile(
 class ReadError(Exception):
     """A safe description of a failed or incomplete provider read."""
 
-    def __init__(self, reason, command=None):
+    def __init__(self, reason, command=None, api_off_in=None):
         super().__init__(reason)
         self.command = command
+        # The project whose Cloud Run API the provider says is not enabled.
+        self.api_off_in = api_off_in
+
+
+def _api_off_in(stderr):
+    # Only trust the structured error details, and only for the Cloud Run API.
+    # The consumer can be a quota project that differs from the scanned one.
+    consumer = re.search(
+        rb"^\s*consumer: projects/([a-z0-9][a-z0-9.:-]*)\s*$", stderr, re.M
+    )
+    if (
+        consumer
+        and re.search(rb"^\s*reason: SERVICE_DISABLED\s*$", stderr, re.M)
+        and re.search(rb"^\s*service: run\.googleapis\.com\s*$", stderr, re.M)
+    ):
+        return consumer.group(1).decode()
+    return None
 
 
 def _gcloud_diagnostic(stderr, returncode):
@@ -122,6 +139,7 @@ def _read(args, output_format):
         raise ReadError(
             _gcloud_diagnostic(result.stderr, result.returncode),
             shlex.join([*command, "--quiet", "--format=none"]),
+            _api_off_in(result.stderr),
         )
     try:
         data = json.loads(result.stdout)
@@ -136,6 +154,7 @@ class Scan:
     project: str
     listed: int | None = None
     checked: int = 0
+    api_enabled: bool = True
     findings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
@@ -156,7 +175,7 @@ class Scan:
             "schema_version": 1,
             "project": self.project,
             "check": RULE,
-            "coverage": self.coverage(),
+            "coverage": {**self.coverage(), "api_enabled": self.api_enabled},
             "findings": findings[:REPORT_LIMIT],
             "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
         }
@@ -294,8 +313,13 @@ def _collect(project, progress, services_requested=()):
         if not isinstance(services, list):
             raise ReadError("Expected a list of services.")
     except ReadError as exc:
-        result.error(project, exc)
-        return result
+        if exc.api_off_in != project:
+            result.error(project, exc)
+            return result
+        # Google deletes Cloud Run resources when the API is disabled, so a
+        # project with the API off has no services. This is a complete answer.
+        result.api_enabled = False
+        services, warned = [], False
 
     if services_requested:
         selected = []

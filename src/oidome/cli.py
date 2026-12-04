@@ -131,6 +131,8 @@ def _print_report(report):
             )
     elif listed is None:
         print("Findings unavailable because service discovery failed.")
+    elif not coverage["api_enabled"]:
+        print("The Cloud Run API is not enabled here, so there are no services.")
     elif coverage["status"] == "complete" and listed == 0:
         print("No Cloud Run services found.")
     elif coverage["checked"]:

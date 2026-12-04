@@ -562,3 +562,78 @@ def test_all_projects_distinguishes_empty_from_failed_discovery(
     monkeypatch.setattr(subprocess, "run", run)
     assert main(["scan", "--all-projects", "--json"]) == expected
     assert json.loads(capsys.readouterr().out)["coverage"]["listed"] == listed
+
+
+def api_off(consumer):
+    # Shaped like gcloud's real error for a project without the Cloud Run API.
+    return (
+        "ERROR: (gcloud.run.services.list) PERMISSION_DENIED: Cloud Run Admin API "
+        f"has not been used in project {consumer} before or it is disabled.\n"
+        "- '@type': type.googleapis.com/google.rpc.ErrorInfo\n"
+        "  domain: googleapis.com\n"
+        "  metadata:\n"
+        f"    consumer: projects/{consumer}\n"
+        "    service: run.googleapis.com\n"
+        "  reason: SERVICE_DISABLED\n"
+    ).encode()
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_project_without_the_cloud_run_api_is_a_complete_empty_result(
+    monkeypatch, capsys, as_json
+):
+    stub_gcloud(monkeypatch, (1, [], api_off("example-project")))
+    assert main([*SCAN, "--json"] if as_json else SCAN) == 0
+    out = capsys.readouterr().out
+    if as_json:
+        report = json.loads(out)
+        assert report["coverage"] == {
+            "status": "complete",
+            "listed": 0,
+            "checked": 0,
+            "errors": [],
+            "errors_omitted": 0,
+            "api_enabled": False,
+        }
+        assert report["findings"] == []
+    else:
+        assert "Coverage complete" in out
+        assert "Cloud Run API is not enabled" in out
+
+
+def test_api_off_in_another_project_is_still_a_failed_read(monkeypatch, capsys):
+    # A separate quota project can be the one without the API.
+    stub_gcloud(monkeypatch, (1, [], api_off("quota-project")))
+    assert main([*SCAN, "--json"]) == 1
+    coverage = json.loads(capsys.readouterr().out)["coverage"]
+    assert coverage["status"] == "incomplete" and coverage["listed"] is None
+    assert coverage["api_enabled"] is True
+
+
+def test_requested_service_is_still_missing_when_the_api_is_off(monkeypatch, capsys):
+    stub_gcloud(monkeypatch, (1, [], api_off("example-project")))
+    assert main([*SCAN, "--service", "web", "--json"]) == 1
+    coverage = json.loads(capsys.readouterr().out)["coverage"]
+    assert coverage["errors"][0]["resource"] == "web"
+
+
+def test_all_projects_stays_complete_when_some_have_no_cloud_run_api(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+
+    def run(args, **kwargs):
+        if args[1:3] == ["projects", "list"]:
+            inventory = b'[{"projectId":"app-project"},{"projectId":"empty-project"}]'
+            return subprocess.CompletedProcess(args, 0, inventory, b"")
+        if "--project=empty-project" in args:
+            return subprocess.CompletedProcess(args, 1, b"", api_off("empty-project"))
+        return subprocess.CompletedProcess(args, 0, b"[]", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["scan", "--all-projects", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["status"] == "complete"
+    assert (report["coverage"]["checked"], report["coverage"]["listed"]) == (2, 2)
+    enabled = {p["project"]: p["coverage"]["api_enabled"] for p in report["projects"]}
+    assert enabled == {"app-project": True, "empty-project": False}
