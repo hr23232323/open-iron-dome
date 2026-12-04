@@ -22,7 +22,7 @@ Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and 
 - Custom roles that include `run.routes.invoke` are not read.
 - A public grant with an IAM condition is skipped without a finding.
 - A service behind a load balancer (`internal-and-cloud-load-balancing`) is treated as not public.
-- Custom domains are not listed. Only the `run.app` addresses are.
+- Custom domains are not listed. Only the `run.app` addresses are. Listing them needs a new read command (domain mappings).
 - Services that were checked and are not public are counted but not named.
 - Whether the app has its own login is not checked.
 
@@ -43,6 +43,13 @@ Each usable user-managed key is a finding with its creation and expiry dates. Se
 - Whether a key is still used is not known. Last-use times need the Policy Intelligence API.
 - Only project-level roles decide severity, with the same limits as area 2.
 - Keys held by people (SSH keys, API keys, HMAC keys) are not covered.
+
+### Agent use
+
+Found by handing the skill to a fresh agent with no other knowledge of the tool.
+
+- The skill installs from the head of `main` with `uvx`. There is no tagged release to pin to yet.
+- The agent has to find real use in request logs itself. The scan reads no logs.
 
 ### Report and speed
 
