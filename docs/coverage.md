@@ -28,9 +28,8 @@ Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and 
 
 ### 2. Cloud Run runtime identity
 
-Each public service's finding lists its runtime account's project roles. Severity is high when they include Owner or Editor.
+Each public service's finding lists its runtime account's project roles. When they include Owner or Editor, the service gets a second, high-severity finding that is confirmed separately from the exposure.
 
 - Only project-level roles are read. Roles inherited from a folder or organization, and grants on single resources, are not.
-- Only Owner and Editor raise severity. Other powerful roles, such as one that can change IAM, do not yet.
+- Only Owner and Editor produce the high finding. Other powerful roles, such as one that can change IAM, do not yet.
 - Roles are read only for public services. A private service running as Editor is not reported.
-- Marking a finding intentional accepts the exposure and the identity together. They can't be decided separately.

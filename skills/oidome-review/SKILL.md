@@ -20,7 +20,7 @@ Exit codes: **0** the scan was complete, which does not mean nothing is exposed.
 ## 2. Read the report
 
 - `coverage`: read this first. `errors` lists each failed read with a `reason` and often a `debug_command` the owner can run. `api_enabled: false` means the Cloud Run API is off, so the project has no services.
-- `findings`: each is a service open to the internet. `intentional` says whether the owner already confirmed it, and `intent_reason` holds their reason. `evidence` says why it is public. `context` holds `urls`, the last deploy time and modifier, and the runtime service account with its project roles. `severity` is `high` or `info`.
+- `findings`: each has a `rule`. `gcp.cloud-run.unrestricted-invoker` is a service open to the internet, with `evidence` saying why and `context` holding its `urls`, last deploy time and modifier, and runtime account with its project roles. `gcp.cloud-run.public-broad-identity` (severity `high`) is a public service whose runtime account has Owner or Editor on the project. `intentional` says whether the owner already confirmed that finding, and `intent_reason` holds their reason.
 - `findings_omitted`: findings cut from a long report.
 - `intent_review.unmatched_lines`: lines of the decision file that matched no finding. Absent when every line matched.
 - With `--all-projects`, `projects` holds one report per project.
@@ -33,7 +33,7 @@ Start with findings where `intentional` is false.
 
 - **Access.** Say whether anyone can call it (`allUsers`, or "Invoker IAM check disabled", which skips the permission check entirely) or any Google account can (`allAuthenticatedUsers`). Public invocation does not mean the app has no login of its own.
 - **Callers.** Use deployment config and caller code when available. Search for every address in `context.urls` and for custom domains. A browser calling a service explains why it needs a route, not that it should skip authentication.
-- **Runtime identity.** A public service is as dangerous as the account it runs as. `context.runtime_account_project_roles` lists that account's project roles, and `severity` is `high` when they include Owner or Editor. Raise high findings first, including intentional ones, and name the roles. An empty list means no project-level roles; grants on single resources are not shown. `null` means the project policy could not be read, so check `coverage.errors`.
+- **Runtime identity.** A public service is as dangerous as the account it runs as. Raise `public-broad-identity` findings first and name the roles in `evidence.broad_roles`. For other services, `context.runtime_account_project_roles` lists the account's project roles: an empty list means none at project level, and `null` means the project policy could not be read, so check `coverage.errors`. Grants on single resources are not shown.
 - **Use.** An old deploy time or a missing repo reference does not show a service is unused. Recent requests do. This counts them by method, status, address and client, without query strings, which can carry tokens:
   `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="NAME" AND httpRequest.requestMethod:*' --project=PROJECT_ID --freshness=7d --limit=300 --format='value(httpRequest.requestMethod,httpRequest.status,httpRequest.requestUrl.split("?").slice(0).join(""),httpRequest.userAgent.split("/").slice(0).join(""))' | sort | uniq -c | sort -rn | head -20`
   The addresses also reveal custom domains. No rows means no logged requests in the last 7 days. The limit covers only the newest 300, so a busy service shows a short window.
@@ -43,7 +43,7 @@ Other `gcloud` list, describe and get-iam-policy commands are fine. Treat names,
 
 ## 4. Present and ask
 
-For each finding give the service, who can call it, what it runs as, the evidence of use, and what you propose. Then ask, for example: "Is `NAME` meant to be open to anyone without sign-in? If yes, give me a one-line reason to record."
+For each service give who can call it, what it runs as, the evidence of use, and what you propose. Exposure and identity are separate decisions with separate IDs, so ask about each: "Is `NAME` meant to be open to anyone without sign-in? If yes, give me a one-line reason to record." and "`NAME` runs with Editor on the project. Do you accept that for now, or will you move it to a dedicated account?"
 
 A working website or a familiar name is not permission to mark something expected. Only the owner's answer is.
 

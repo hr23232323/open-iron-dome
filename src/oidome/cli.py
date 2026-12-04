@@ -12,7 +12,7 @@ from oidome import __version__, cloud_run
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
-    "“Needs review” means you have not confirmed the service is meant to be public.\n"
+    "“Needs review” means you have not confirmed that row is intended.\n"
     "To confirm one, add its ID from --json to your intent file."
 )
 
@@ -65,30 +65,32 @@ def _detail(context):
     ready_at = context.get("last_ready_transition_at")
     if isinstance(ready_at, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", ready_at[:10]):
         parts.append(f"last deployed {ready_at[:10]}")
-    account = context.get("runtime_service_account")
-    name = account.partition("@")[0] if isinstance(account, str) else ""
-    roles = context.get("runtime_account_project_roles") or []
-    broad = "Owner" if "roles/owner" in roles else "Editor"
-    power = (
-        f", which has {broad} on the project"
-        if {"roles/owner", "roles/editor"}.intersection(roles)
-        else ""
-    )
-    if context.get("uses_default_compute_account"):
-        parts.append(f"runs as the default compute account{power}")
-    elif re.fullmatch(r"[a-z0-9-]+", name):
-        parts.append(f"runs as {name}{power}")
+    if account := _account_label(context.get("runtime_service_account")):
+        parts.append(f"runs as {account}")
     return " · ".join(parts)
 
 
-def _print_findings(findings, color):
-    headers = ("Service", "Region", "Why it matched", "Review")
+def _account_label(account):
+    if not isinstance(account, str):
+        return ""
+    if re.fullmatch(r"[0-9]+-compute@developer\.gserviceaccount\.com", account):
+        return "the default compute account"
+    name = account.partition("@")[0]
+    return name if re.fullmatch(r"[a-z0-9-]+", name) else ""
+
+
+def _place(finding):
+    _, region, _, name = finding["resource"].rsplit("/", 3)
+    return name, region
+
+
+def _review(finding):
+    return "intentional" if finding["intentional"] else "needs review"
+
+
+def _print_exposure(findings, color):
     rows = []
-    details = []
-    high = []
     for finding in findings:
-        _, region, _, name = finding["resource"].rsplit("/", 3)
-        review = "intentional" if finding["intentional"] else "needs review"
         reason = finding["evidence"]["invocation"]
         for raw, friendly in (
             ("Invoker IAM check disabled", "Invoker IAM check is off"),
@@ -97,12 +99,33 @@ def _print_findings(findings, color):
             ("has roles/run.invoker", "has the Invoker role"),
         ):
             reason = reason.replace(raw, friendly)
-        rows.append((name, region, reason, review))
-        details.append(_detail(finding.get("context", {})))
-        high.append(finding["severity"] == "high")
+        rows.append((*_place(finding), reason, _review(finding)))
+    details = [_detail(finding.get("context", {})) for finding in findings]
+    _print_table(
+        ("Service", "Region", "Why it matched", "Review"), rows, details, color
+    )
 
+
+def _print_identity(findings, color):
+    rows = []
+    for finding in findings:
+        evidence = finding["evidence"]
+        account = _account_label(evidence["runtime_service_account"])
+        roles = " and ".join(
+            {"roles/owner": "Owner", "roles/editor": "Editor"}[role]
+            for role in evidence["broad_roles"]
+        )
+        rows.append(
+            (*_place(finding), account.removeprefix("the "), roles, _review(finding))
+        )
+    headers = ("Service", "Region", "Runs as", "Role", "Review")
+    _print_table(headers, rows, [""] * len(rows), color)
+
+
+def _print_table(headers, rows, details, color):
     widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
-    available = max(24, shutil.get_terminal_size().columns - 6)
+    separators = 2 * (len(headers) - 1)
+    available = max(24, shutil.get_terminal_size().columns - separators)
     while sum(widths) > available:
         widest = widths.index(max(widths))
         widths[widest] -= 1
@@ -121,15 +144,16 @@ def _print_findings(findings, color):
 
     print_row(headers)
     print("  ".join("-" * width for width in widths))
-    table_width = sum(widths) + 2 * (len(widths) - 1)
-    for row, detail, is_high in zip(rows, details, high, strict=True):
+    for row, detail in zip(rows, details, strict=True):
         print_row(row)
         if detail:
             lines = textwrap.wrap(
-                detail, table_width, initial_indent="  ", subsequent_indent="  "
+                detail,
+                sum(widths) + separators,
+                initial_indent="  ",
+                subsequent_indent="  ",
             )
-            tone = "33" if is_high else "2"
-            print("\n".join(_tint(line, tone, color) for line in lines))
+            print("\n".join(_tint(line, "2", color) for line in lines))
 
 
 def _print_report(report, hint=True):
@@ -153,12 +177,21 @@ def _print_report(report, hint=True):
     if requested := report.get("services_requested"):
         print("Requested services: " + ", ".join(requested))
     findings = report["findings"]
+    exposure = [item for item in findings if item["rule"] == cloud_run.RULE]
+    identity = [item for item in findings if item["rule"] == cloud_run.IDENTITY_RULE]
     if findings:
-        total = len(findings) + report["findings_omitted"]
-        noun = "service" if total == 1 else "services"
-        print(f"\nPublic invocation configured on {total} {noun}")
-        print("Ingress allows internet traffic. The app may still require sign-in.\n")
-        _print_findings(findings, color)
+        if exposure:
+            noun = "service" if len(exposure) == 1 else "services"
+            print(f"\nPublic invocation configured on {len(exposure)} {noun}")
+            print(
+                "Ingress allows internet traffic. The app may still require sign-in.\n"
+            )
+            _print_exposure(exposure, color)
+        if identity:
+            noun = "service" if len(identity) == 1 else "services"
+            print(f"\nBroad project access on {len(identity)} public {noun}")
+            print("Whoever takes over one of these can change most of the project.\n")
+            _print_identity(identity, color)
         if report["findings_omitted"]:
             print(f"Additional findings: {report['findings_omitted']}")
         if hint and any(not finding["intentional"] for finding in findings):

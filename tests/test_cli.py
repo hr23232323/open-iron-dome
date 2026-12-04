@@ -733,7 +733,9 @@ DEFAULT_ACCOUNT = "123456789012-compute@developer.gserviceaccount.com"
 OWN_ACCOUNT = "web@example-project.iam.gserviceaccount.com"
 
 
-def test_public_service_running_with_a_broad_role_is_high_severity(monkeypatch, capsys):
+def test_public_service_with_a_broad_role_gets_a_second_high_finding(
+    monkeypatch, capsys
+):
     monkeypatch.setenv("COLUMNS", "200")
     public = {"invoker-iam-disabled": "true"}
     services = [
@@ -756,21 +758,77 @@ def test_public_service_running_with_a_broad_role_is_high_severity(monkeypatch, 
     }
     stub_gcloud(monkeypatch, (0, services, b""), project_policy=(0, policy, b""))
     assert main([*SCAN, "--json"]) == 0
-    web, api = json.loads(capsys.readouterr().out)["findings"]
-    assert web["resource"].endswith("/web") and web["severity"] == "high"
+    report = json.loads(capsys.readouterr().out)
+    assert report["schema_version"] == 2
+    assert report["checks"] == [cloud_run.RULE, cloud_run.IDENTITY_RULE]
+    identity, api, web = report["findings"]
+    # The broad identity is its own high finding and sorts first.
+    assert identity["rule"] == cloud_run.IDENTITY_RULE
+    assert identity["id"] == f"{cloud_run.IDENTITY_RULE}:{web['resource']}"
+    assert identity["severity"] == "high" and not identity["intentional"]
+    assert identity["evidence"] == {
+        "runtime_service_account": DEFAULT_ACCOUNT,
+        "broad_roles": ["roles/editor"],
+    }
+    assert "dedicated service account" in identity["next_step"]
+    # Exposure findings stay informational and carry the roles as context.
+    assert {api["rule"], web["rule"]} == {cloud_run.RULE}
+    assert api["severity"] == web["severity"] == "info"
     assert web["context"]["runtime_account_project_roles"] == [
         "roles/editor",
         "roles/datastore.user",
     ]
-    assert "dedicated service account" in web["next_step"]
-    assert api["severity"] == "info"
     assert api["context"]["runtime_account_project_roles"] == ["roles/datastore.user"]
 
     stub_gcloud(monkeypatch, (0, services, b""), project_policy=(0, policy, b""))
     assert main(SCAN) == 0
-    flat = " ".join(capsys.readouterr().out.split())
-    assert "default compute account, which has Editor on the project" in flat
-    assert "runs as web “Needs review”" in flat
+    out = capsys.readouterr().out
+    assert "Public invocation configured on 2 services" in out
+    assert "Broad project access on 1 public service" in out
+    row = next(line for line in out.splitlines() if "Editor" in line)
+    assert row.split() == [
+        "web",
+        "us-central1",
+        "default",
+        "compute",
+        "account",
+        "Editor",
+        "needs",
+        "review",
+    ]
+
+
+def test_exposure_and_identity_are_confirmed_separately(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    app = with_account(
+        service("web", **{"invoker-iam-disabled": "true"}), DEFAULT_ACCOUNT
+    )
+    policy = {
+        "bindings": [
+            {"role": "roles/owner", "members": [f"serviceAccount:{DEFAULT_ACCOUNT}"]}
+        ]
+    }
+    resource = "projects/example-project/locations/us-central1/services/web"
+    (tmp_path / ".oidome").mkdir()
+    (tmp_path / ".oidome/intent.txt").write_text(
+        f"{cloud_run.RULE}:{resource} # public website\n"
+    )
+    stub_gcloud(monkeypatch, (0, [app], b""), project_policy=(0, policy, b""))
+    assert main([*SCAN, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    identity, exposure = report["findings"]
+    assert exposure["intentional"] and exposure["intent_reason"] == "public website"
+    assert identity["rule"] == cloud_run.IDENTITY_RULE and not identity["intentional"]
+    assert identity["evidence"]["broad_roles"] == ["roles/owner"]
+    assert "intent_review" not in report
+
+    with (tmp_path / ".oidome/intent.txt").open("a") as decisions:
+        decisions.write(f"{cloud_run.IDENTITY_RULE}:{resource} # accepted for now\n")
+    stub_gcloud(monkeypatch, (0, [app], b""), project_policy=(0, policy, b""))
+    assert main([*SCAN, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert all(finding["intentional"] for finding in report["findings"])
+    assert "intent_review" not in report
 
 
 def test_unreadable_project_policy_keeps_findings_and_marks_coverage(

@@ -17,7 +17,7 @@ Each finding carries:
 - the provider, the resource and the evidence
 - one concrete next step
 
-The payload has a `schema_version`. Text that comes from the cloud (names, labels, descriptions) is untrusted data and is never treated as instructions.
+The payload has a `schema_version` and lists the rules it ran in `checks`. Each finding names its `rule`. One rule is one decision an owner can confirm on its own. Text that comes from the cloud (names, labels, descriptions) is untrusted data and is never treated as instructions.
 
 ## Reading two scans together
 
@@ -39,7 +39,7 @@ An app scan filters the service inventory and reads policies only for selected s
 
 Each finding's JSON `context` includes every `run.app` address of the service in `urls`, the last modifier, latest Ready-condition transition time and the service account in the revision template. Missing values are null. The transition time is the timestamp gcloud uses in its “last deployed” column. A traffic split can still serve older revisions. The default Compute Engine account flag identifies the account by its email format. `runtime_account_project_roles` lists that account's project-level roles, at most 20 with broad ones first, or null when the policy could not be read. An unreadable policy keeps the findings and marks coverage incomplete.
 
-Severity is decided in code. A finding is `high` when the runtime account holds Owner or Editor on the project, because taking over the service then means taking over the project. Otherwise it is `info`. High findings sort first.
+Severity is decided in code. A public service whose runtime account holds Owner or Editor on the project gets a second finding under `gcp.cloud-run.public-broad-identity`, with severity `high`, because taking over the service then means taking over the project. It has its own ID, so confirming that a service is meant to be public does not also accept how it runs. Exposure findings stay `info`. High findings sort first.
 
 A service has two `run.app` addresses, and callers can use either. Reporting only one makes a service look unused when its callers use the other.
 

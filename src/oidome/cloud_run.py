@@ -9,7 +9,10 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+# Each rule is one decision an owner can confirm on its own.
 RULE = "gcp.cloud-run.unrestricted-invoker"
+IDENTITY_RULE = "gcp.cloud-run.public-broad-identity"
+RULES = (RULE, IDENTITY_RULE)
 LOCATION = "cloud.googleapis.com/location"
 INGRESS = "run.googleapis.com/ingress"
 INVOKER_DISABLED = "run.googleapis.com/invoker-iam-disabled"
@@ -195,9 +198,9 @@ class Scan:
             ),
         )
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "project": self.project,
-            "check": RULE,
+            "checks": list(RULES),
             "coverage": {**self.coverage(), "api_enabled": self.api_enabled},
             "findings": findings[:REPORT_LIMIT],
             "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
@@ -346,7 +349,11 @@ def _project_roles(project):
 
 
 def _add_runtime_roles(result, progress):
-    """Say what each public service's runtime account can do to the project."""
+    """Say what each public service's runtime account can do to the project.
+
+    A public service running with a broad role gets a second finding, so the
+    owner can accept "this is public" without also accepting "this is Editor".
+    """
     if not result.findings:
         return
     if progress:
@@ -356,6 +363,7 @@ def _add_runtime_roles(result, progress):
     except ReadError as exc:
         result.error(f"projects/{result.project} IAM policy", exc)
         roles = None
+    identity = []
     for finding in result.findings:
         account = finding["context"]["runtime_service_account"]
         held = None
@@ -367,9 +375,23 @@ def _add_runtime_roles(result, progress):
         finding["context"]["runtime_account_project_roles"] = (
             None if held is None else held[:ROLE_LIMIT]
         )
-        if held and any(role in held for role in BROAD_ROLES):
-            finding["severity"] = "high"
-            finding["next_step"] = BROAD_NEXT_STEP
+        broad = [role for role in BROAD_ROLES if held and role in held]
+        if broad:
+            identity.append(
+                {
+                    "id": f"{IDENTITY_RULE}:{finding['resource']}",
+                    "rule": IDENTITY_RULE,
+                    "provider": "gcp",
+                    "resource": finding["resource"],
+                    "severity": "high",
+                    "evidence": {
+                        "runtime_service_account": account,
+                        "broad_roles": broad,
+                    },
+                    "next_step": BROAD_NEXT_STEP,
+                }
+            )
+    result.findings.extend(identity)
 
 
 def _collect(project, progress, services_requested=()):
@@ -446,6 +468,7 @@ def _collect(project, progress, services_requested=()):
             result.findings.append(
                 {
                     "id": finding_id,
+                    "rule": RULE,
                     "provider": "gcp",
                     "resource": resource,
                     "severity": "info",
@@ -494,7 +517,7 @@ def scan(
         parts = key.split("/")
         if (
             len(parts) == 6
-            and parts[0] == f"{RULE}:projects"
+            and parts[0] in {f"{rule}:projects" for rule in RULES}
             and parts[2] == "locations"
             and parts[4] == "services"
         ):
@@ -557,9 +580,9 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
     if discovery.checked != len(projects):
         coverage["status"] = "incomplete"
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "scope": "all-projects",
-        "check": RULE,
+        "checks": list(RULES),
         "coverage": coverage,
         "projects": reports,
     }
