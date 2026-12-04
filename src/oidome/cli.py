@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -36,7 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_findings(findings):
+def _tint(text, code, enabled):
+    return f"\033[{code}m{text}\033[0m" if enabled else text
+
+
+def _print_findings(findings, color):
     headers = ("Service", "Region", "Why it matched", "Review")
     rows = []
     for finding in findings:
@@ -60,11 +65,12 @@ def _print_findings(findings):
             textwrap.wrap(cell, width) for cell, width in zip(row, widths, strict=True)
         ]
         for line in zip_longest(*columns, fillvalue=""):
-            print(
-                "  ".join(
-                    cell.ljust(width) for cell, width in zip(line, widths, strict=True)
-                ).rstrip()
-            )
+            cells = [
+                cell.ljust(width) for cell, width in zip(line, widths, strict=True)
+            ]
+            if row[-1] == "needs review" and line[-1]:
+                cells[-1] = _tint(line[-1], "33", color)
+            print("  ".join(cells).rstrip())
 
     print_row(headers)
     print("  ".join("-" * width for width in widths))
@@ -74,21 +80,29 @@ def _print_findings(findings):
 
 def _print_report(report):
     coverage = report["coverage"]
-    print(f"Cloud Run exposure · {report['project']}")
+    styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+    color = styled and not os.environ.get("NO_COLOR")
+    dome_top = "  .---.   OIDome · " if styled else ""
+    dome_base = " /_____\\  " if styled else ""
+    print(_tint(f"{dome_top}Cloud Run exposure", "1;36", color), "·", report["project"])
     listed = coverage["listed"]
     count = (
         "service inventory unavailable"
         if listed is None
         else (f"{coverage['checked']}/{listed} listed services checked")
     )
-    print(f"Coverage {coverage['status']} ({count})")
+    status = coverage["status"]
+    coverage_label = _tint(
+        f"Coverage {status}", "32" if status == "complete" else "33", color
+    )
+    print(f"{_tint(dome_base, '1;36', color)}{coverage_label} ({count})")
     findings = report["findings"]
     if findings:
         total = len(findings) + report["findings_omitted"]
         noun = "service" if total == 1 else "services"
         print(f"\nPublic invocation configured on {total} {noun}")
         print("Ingress allows internet traffic. The app may still require sign-in.\n")
-        _print_findings(findings)
+        _print_findings(findings, color)
         if report["findings_omitted"]:
             print(f"Additional findings: {report['findings_omitted']}")
         if any(not finding["intentional"] for finding in findings):
@@ -143,7 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     def show_progress(message):
         print(f"\r\033[2K{message}", end="", file=sys.stderr, flush=True)
 
-    interactive = not args.json and sys.stderr.isatty()
+    interactive = (
+        not args.json and sys.stderr.isatty() and os.environ.get("TERM") != "dumb"
+    )
     try:
         report = cloud_run.scan(
             args.project,

@@ -22,6 +22,8 @@ The first check looks for Cloud Run services with unrestricted ingress and eithe
 
 In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
 
+Terminal colors highlight coverage and findings that need review. Set `NO_COLOR=1` for monochrome.
+
 To remember an intentional exposure, copy its full finding ID into a local text file, one ID per line. Pass `--intent-file ./intentional.txt` on later scans. Findings that need review appear first. Remove an ID to put it back up for review.
 
 ## Roadmap

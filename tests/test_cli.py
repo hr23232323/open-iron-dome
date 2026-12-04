@@ -235,6 +235,7 @@ def test_list_failure_diagnostic(monkeypatch, capsys, stderr, expected):
 def test_progress_precedes_reads_and_respects_output_mode(
     monkeypatch, capsys, tty, as_json
 ):
+    monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setattr(sys.stderr, "isatty", lambda: tty)
     public = service("storefront", **{"invoker-iam-disabled": "true"})
     pending = [service("worker"), public]
@@ -284,3 +285,34 @@ def test_table_is_readable_with_long_names_and_preserves_both_reasons(
     ):
         assert label in table
     assert "projects/" not in table
+
+
+@pytest.mark.parametrize(
+    ("tty", "term", "no_color", "as_json", "art", "ansi"),
+    [
+        (True, "xterm", "", False, True, True),
+        (True, "xterm", "1", False, True, False),
+        (False, "xterm", "", False, False, False),
+        (True, "dumb", "", False, False, False),
+        (True, "xterm", "", True, False, False),
+    ],
+)
+def test_visual_style_is_terminal_only(
+    monkeypatch, capsys, tty, term, no_color, as_json, art, ansi
+):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: tty)
+    monkeypatch.setenv("TERM", term)
+    monkeypatch.setenv("NO_COLOR", no_color)
+    stub_gcloud(
+        monkeypatch, (0, [service("shop", **{"invoker-iam-disabled": "true"})], b"")
+    )
+    assert main([*SCAN, "--json"] if as_json else SCAN) == 0
+    out = capsys.readouterr().out
+    assert (".---." in out) == art
+    assert ("\x1b[" in out) == ansi
+    if as_json:
+        assert json.loads(out)["findings"][0]["intentional"] is False
+    else:
+        assert "Coverage complete" in out and "needs review" in out
+        if ansi:
+            assert "\x1b[33mneeds review\x1b[0m" in out
