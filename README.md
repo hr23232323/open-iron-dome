@@ -1,6 +1,6 @@
 # OIDome
 
-An open-source "Iron Dome" for indie developers who run their own apps. Point it at your cloud and it answers three questions:
+An open-source "Iron Dome" for indie developers who run their own apps. We're building a read-only scanner that answers three questions:
 
 - **What's exposed?** Services and storage that anyone on the internet can reach.
 - **Who has access?** Accounts, keys and roles with more power than they need.
@@ -20,7 +20,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | `oidome` CLI runs from a checkout | | | ✅ | |
 | **Google Cloud** | | | | |
 | Exposure: public Cloud Run services and Storage buckets | | ○ | | |
-| Mark a public resource as intentional | ○ | | | |
+| Remember which public resources you intended to expose | | ○ | | |
 | Access: service accounts with keys or broad roles | ○ | | | |
 | Changes: recent keys, role grants and public access | ○ | | | |
 | **Agents** | | | | |
@@ -34,7 +34,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Runtime abuse detection | ○ | | | |
 
 - **Backlog:** planned, not started.
-- **Next:** being built now.
+- **Next:** planned for the next release.
 - **Alpha:** works, but may change or break.
 - **Stable:** tested on real projects and safe to rely on.
 
@@ -45,8 +45,8 @@ OIDome is meant to be handed to your coding agent (Claude Code, Codex, OpenCode)
 ## Principles
 
 - **Read-only.** OIDome never changes your cloud. Fixes are printed as commands for you to run.
-- **Local.** It runs on your machine with your own cloud credentials. They never leave it.
-- **No telemetry.** OIDome sends nothing anywhere except requests to your cloud provider.
+- **Local.** The CLI runs on your machine with your own cloud credentials. If a hosted coding agent reads the output, its provider may receive the findings.
+- **No telemetry.** The CLI makes network requests only to your cloud provider.
 
 ## Docs
 

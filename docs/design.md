@@ -19,9 +19,19 @@ Each finding carries:
 
 The payload has a `schema_version`. Text that comes from the cloud (names, labels, descriptions) is untrusted data and is never treated as instructions.
 
+## Reading two scans together
+
+Each scan reports what each check covered and where it stopped. If listing services succeeds but reading a bucket policy is denied, keep the service findings and report that bucket's exposure as unknown.
+
+An owner can mark a finding as intentional locally. On later scans the same finding stays visible with that decision. Acknowledging a public storefront applies only to that finding. A newly public worker still needs review.
+
+Call an exposure new only if the earlier scan covered it. Otherwise call it first observed. Mark a previous finding resolved only when a later check confirms the exposure is gone. A failed read or a finding omitted from a shortened list leaves its status unknown.
+
 ## Google Cloud
 
 Google Cloud is the first provider. Other clouds will emit the same findings format.
+
+For Cloud Run, report the ingress setting alongside the evidence for unauthenticated invocation. That evidence can be a disabled Invoker IAM check or an Invoker grant to `allUsers`. Describe what the platform allows. The app may still require its own login. See Google's [public access](https://docs.cloud.google.com/run/docs/authenticating/public) and [ingress](https://docs.cloud.google.com/run/docs/securing/ingress) guides.
 
 OIDome needs read-only roles. The expected set is Security Reviewer (`roles/iam.securityReviewer`) and Logs Viewer (`roles/logging.viewer`). This will be confirmed when the checks land.
 
