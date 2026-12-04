@@ -35,6 +35,8 @@ For Cloud Run, report the ingress setting alongside the evidence for unauthentic
 
 The Cloud Run check uses the signed-in Google Cloud CLI to list services across regions and get service IAM policies. It needs `run.services.list` and `run.services.getIamPolicy`. The scanner disables gcloud prompts, usage reporting, update checks and file logging for these calls. It never requests a token itself.
 
+Each finding's JSON `context` includes the service URL, last modifier, latest Ready-condition transition time and the service account in the revision template. Missing values are null. The transition time is the timestamp gcloud uses in its “last deployed” column. A traffic split can still serve older revisions. The default Compute Engine account flag identifies the account by its email format. Its IAM roles require separate evidence.
+
 The report includes up to 100 findings and 100 coverage errors, with separate counts for omitted entries. A failed inventory read leaves the listed count unknown. A warning during discovery marks overall coverage incomplete even when gcloud returns services. The one warning ignored is gcloud's notice that it is impersonating a service account, because it appears on every command and says nothing about the read.
 
 ## Running before a PyPI release

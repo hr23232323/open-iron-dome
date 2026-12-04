@@ -12,9 +12,12 @@ RULE = "gcp.cloud-run.unrestricted-invoker"
 LOCATION = "cloud.googleapis.com/location"
 INGRESS = "run.googleapis.com/ingress"
 INVOKER_DISABLED = "run.googleapis.com/invoker-iam-disabled"
+LAST_MODIFIER = "serving.knative.dev/lastModifier"
 SERVICE_FORMAT = (
     f'json(metadata.name,metadata.labels."{LOCATION}",'
-    f'metadata.annotations."{INGRESS}",metadata.annotations."{INVOKER_DISABLED}")'
+    f'metadata.annotations."{INGRESS}",metadata.annotations."{INVOKER_DISABLED}",'
+    f'metadata.annotations."{LAST_MODIFIER}",spec.template.spec.serviceAccountName,'
+    "status.url,status.conditions[].type,status.conditions[].lastTransitionTime)"
 )
 REPORT_LIMIT = 100
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
@@ -189,6 +192,50 @@ def _public_grant(policy):
     return None
 
 
+def _service_context(service):
+    def read(*path):
+        value = service
+        for key in path:
+            if not isinstance(value, dict):
+                return None
+            value = value.get(key)
+        return value
+
+    conditions = read("status", "conditions")
+    ready_at = (
+        next(
+            (
+                item.get("lastTransitionTime")
+                for item in conditions
+                if isinstance(item, dict) and item.get("type") == "Ready"
+            ),
+            None,
+        )
+        if isinstance(conditions, list)
+        else None
+    )
+    url = read("status", "url")
+    account = read("spec", "template", "spec", "serviceAccountName")
+    if not isinstance(account, str) or not account:
+        account = None
+    return {
+        "url": url
+        if isinstance(url, str)
+        and re.fullmatch(r"https://[a-z0-9.-]+\.run\.app/?", url)
+        else None,
+        "last_ready_transition_at": ready_at,
+        "last_modifier": read("metadata", "annotations", LAST_MODIFIER),
+        "runtime_service_account": account,
+        "uses_default_compute_account": (
+            bool(
+                re.fullmatch(r"[0-9]+-compute@developer\.gserviceaccount\.com", account)
+            )
+            if account
+            else None
+        ),
+    }
+
+
 def _evidence(project, region, name, annotations):
     if not isinstance(annotations, dict):
         raise ReadError("Invalid service annotations.")
@@ -263,6 +310,7 @@ def scan(
                     "provider": "gcp",
                     "resource": resource,
                     "severity": "info",
+                    "context": _service_context(service),
                     "evidence": evidence,
                     "next_step": NEXT_STEP,
                 }

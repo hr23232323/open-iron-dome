@@ -390,3 +390,44 @@ def test_visual_style_is_terminal_only(
         assert "Coverage complete" in out and "needs review" in out
         if ansi:
             assert "\x1b[33mneeds review\x1b[0m" in out
+
+
+@pytest.mark.parametrize(
+    ("account", "default"),
+    [
+        ("123456789012-compute@developer.gserviceaccount.com", True),
+        ("worker@example-project.iam.gserviceaccount.com", False),
+        (None, None),
+    ],
+)
+def test_service_context_uses_only_inventory(monkeypatch, capsys, account, default):
+    app = service("worker", **{"invoker-iam-disabled": "true"})
+    app["metadata"]["annotations"][cloud_run.LAST_MODIFIER] = "build@example.test"
+    app["spec"] = {
+        "template": {
+            "spec": {
+                "serviceAccountName": account,
+                "containers": [{"env": ["private-fixture"]}],
+            }
+        }
+    }
+    app["status"] = {
+        "url": "https://worker-example.run.app",
+        "conditions": [
+            {"type": "RoutesReady", "lastTransitionTime": "other"},
+            {"type": "Ready", "lastTransitionTime": "2024-11-29T10:00:00Z"},
+        ],
+    }
+    commands = stub_gcloud(monkeypatch, (0, [app], b""))
+    assert main([*SCAN, "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "private-fixture" not in out and "containers" not in commands[0][-3]
+    assert len(commands) == 1
+    context = json.loads(out)["findings"][0]["context"]
+    assert context == {
+        "url": app["status"]["url"],
+        "last_modifier": "build@example.test",
+        "last_ready_transition_at": "2024-11-29T10:00:00Z",
+        "runtime_service_account": account,
+        "uses_default_compute_account": default,
+    }
