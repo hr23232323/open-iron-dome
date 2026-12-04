@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 
@@ -22,6 +23,45 @@ IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
 class ReadError(Exception):
     """A safe description of a failed or incomplete provider read."""
 
+    def __init__(self, reason, command=None):
+        super().__init__(reason)
+        self.command = command
+
+
+def _gcloud_diagnostic(stderr, returncode):
+    # Provider messages can contain account names, tokens and resource-controlled
+    # text. Copy only recognized permission-denial phrases into scan output.
+    message = stderr.decode("utf-8", errors="replace")
+    if "SERVICE_DISABLED" in message or "API has not been used" in message:
+        return (
+            "Google Cloud reports the API is disabled or has never been used. "
+            "Check the project's Cloud Run API status."
+        )
+    if "UNAUTHENTICATED" in message or any(
+        phrase in message.lower()
+        for phrase in (
+            "active account selected",
+            "reauthentication",
+            "refreshing your current auth tokens",
+        )
+    ):
+        return (
+            "gcloud could not authenticate. Check your account with gcloud auth list."
+        )
+    denied = re.search(
+        r"""\bPermission ['"](?:run\.services\.(?:list|getIamPolicy)|"""
+        r"""serviceusage\.services\.use)['"] denied\b""",
+        message,
+        re.IGNORECASE | re.ASCII,
+    )
+    if denied:
+        return f"Google Cloud: {denied.group()}. Check the account and resource."
+    if "PERMISSION_DENIED" in message or "does not have permission" in message.lower():
+        return "Google Cloud denied this read. Verify the active account and resource."
+    if "NOT_FOUND" in message:
+        return "Google Cloud reported NOT_FOUND. Verify the project ID and resource."
+    return f"gcloud exited with code {returncode}. Inspect the full error locally."
+
 
 def _read(project, args, output_format):
     # Keep credentials inside gcloud. Never relay its raw output or errors.
@@ -34,14 +74,11 @@ def _read(project, args, output_format):
         "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
         "CLOUDSDK_CORE_LOG_HTTP": "false",
     }
+    command = ["gcloud", "run", "services", *args, f"--project={project}"]
     try:
         result = subprocess.run(
             [
-                "gcloud",
-                "run",
-                "services",
-                *args,
-                f"--project={project}",
+                *command,
                 f"--format={output_format}",
                 "--verbosity=warning",
                 "--quiet",
@@ -59,7 +96,8 @@ def _read(project, args, output_format):
         raise ReadError("Could not start gcloud.") from None
     if result.returncode:
         raise ReadError(
-            "Read failed. Check gcloud sign-in, API access and permissions."
+            _gcloud_diagnostic(result.stderr, result.returncode),
+            shlex.join([*command, "--quiet", "--format=none"]),
         )
     try:
         data = json.loads(result.stdout)
@@ -97,7 +135,10 @@ class Scan:
         }
 
     def error(self, resource, reason):
-        self.errors.append({"resource": resource, "reason": reason})
+        error = {"resource": resource, "reason": str(reason)}
+        if isinstance(reason, ReadError) and reason.command:
+            error["debug_command"] = reason.command
+        self.errors.append(error)
 
 
 def _service_id(metadata):
@@ -150,12 +191,20 @@ def _evidence(project, region, name, annotations):
 
 def scan(project, intentional_ids: frozenset[str] = frozenset()):
     result = Scan(project)
+    if project.isdecimal():
+        result.error(
+            project,
+            "You supplied a project number. Cloud Run requires a project ID here. "
+            "Copy the ID from the Google Cloud Console project picker and rerun "
+            "with --project YOUR_PROJECT_ID.",
+        )
+        return result.report()
     try:
         services, warned = _read(project, ["list"], SERVICE_FORMAT)
         if not isinstance(services, list):
             raise ReadError("Expected a list of services.")
     except ReadError as exc:
-        result.error(project, str(exc))
+        result.error(project, exc)
         return result.report()
 
     result.listed = len(services)
@@ -171,7 +220,7 @@ def scan(project, intentional_ids: frozenset[str] = frozenset()):
             resource = f"projects/{project}/locations/{region}/services/{name}"
             evidence = _evidence(project, region, name, metadata.get("annotations", {}))
         except ReadError as exc:
-            result.error(resource, str(exc))
+            result.error(resource, exc)
             continue
         result.checked += 1
         if evidence:

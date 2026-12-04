@@ -1,6 +1,7 @@
 import argparse
 import json
 import re
+import textwrap
 from pathlib import Path
 
 from oidome import __version__, cloud_run
@@ -15,7 +16,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     scan = commands.add_parser("scan", help="Check Google Cloud Run exposure settings.")
-    scan.add_argument("--project", required=True, help="Google Cloud project ID.")
+    scan.add_argument(
+        "--project",
+        required=True,
+        help="Google Cloud project ID (for example, my-app-prod).",
+    )
     scan.add_argument(
         "--intent-file",
         type=Path,
@@ -39,9 +44,24 @@ def _print_report(report):
     )
     print(f"Coverage {coverage['status']} ({count})")
     for error in coverage["errors"]:
-        print(f"Unknown: {error['resource']} — {error['reason']}")
+        print(f"  Unchecked: {error['resource']}")
+        print(
+            textwrap.fill(
+                error["reason"],
+                width=84,
+                initial_indent="    ",
+                subsequent_indent="    ",
+                break_long_words=False,
+            )
+        )
+        if "debug_command" in error:
+            print("    Inspect locally:")
+            print(f"      {error['debug_command']}")
     if coverage["errors_omitted"]:
         print(f"Additional coverage errors: {coverage['errors_omitted']}")
+    if listed is None:
+        print("Findings unavailable because service discovery failed.")
+        return
     print(f"Findings: {len(report['findings']) + report['findings_omitted']}")
     for finding in report["findings"]:
         evidence = finding["evidence"]
@@ -58,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
-        parser.error("Expected a Google Cloud project ID or number.")
+        parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
     intentional_ids = frozenset()
     if args.intent_file is not None:
         try:

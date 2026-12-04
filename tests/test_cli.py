@@ -174,3 +174,55 @@ def test_unreadable_intent_file_stops_before_discovery(monkeypatch, tmp_path):
         main([*SCAN, "--intent-file", str(tmp_path / "missing")])
     assert exc.value.code == 2
     assert not commands
+
+
+def test_project_number_explains_how_to_get_id_without_any_cloud_read(
+    monkeypatch, capsys
+):
+    commands = stub_gcloud(monkeypatch)
+    assert main(["scan", "--project", "123456789012"]) == 1
+    out = capsys.readouterr().out
+    assert "project number" in out and "project picker" in out
+    assert "Findings unavailable" in out and "Findings: 0" not in out
+    assert not commands
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_permission_error_shows_safe_excerpt_and_local_command(
+    monkeypatch, capsys, as_json
+):
+    error = (
+        b"ERROR: PERMISSION_DENIED: Permission 'run.services.getIamPolicy' denied "
+        b"on resource fake-private-name (or resource may not exist).\n"
+        b"Authorization: Bearer fake-token\x1b[31m"
+    )
+    stub_gcloud(monkeypatch, (0, [service("worker")], b""), (1, {}, error))
+    assert main([*SCAN, "--json"] if as_json else SCAN) == 1
+    out = capsys.readouterr().out
+    assert "Permission 'run.services.getIamPolicy' denied" in out
+    assert "fake-private-name" not in out and "fake-token" not in out
+    command = (
+        "gcloud run services get-iam-policy worker --region=us-central1 "
+        "--project=example-project --quiet --format=none"
+    )
+    if as_json:
+        assert json.loads(out)["coverage"]["errors"][0]["debug_command"] == command
+    else:
+        assert f"Inspect locally:\n      {command}" in out
+
+
+@pytest.mark.parametrize(
+    ("stderr", "expected"),
+    [
+        (b"PERMISSION_DENIED: SERVICE_DISABLED", "API is disabled"),
+        (b"You do not currently have an active account selected.", "gcloud auth list"),
+        (b"something unexpected", "gcloud exited with code 1"),
+    ],
+)
+def test_list_failure_diagnostic(monkeypatch, capsys, stderr, expected):
+    stub_gcloud(monkeypatch, (1, {}, stderr))
+    assert main(SCAN) == 1
+    out = capsys.readouterr().out
+    assert expected in out
+    assert "gcloud run services list --project=example-project" in out
+    assert "Findings unavailable" in out
