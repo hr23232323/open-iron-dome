@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from oidome import __version__, cloud_run
+from oidome import __version__, cloud_run, iam
 from oidome.cli import main
 
 
@@ -39,7 +39,14 @@ def service(name, **annotations):
     }
 
 
-def stub_gcloud(monkeypatch, *responses, project_policy=(0, {"bindings": []}, b"")):
+def stub_gcloud(
+    monkeypatch,
+    *responses,
+    project_policy=(0, {"bindings": []}, b""),
+    accounts=(0, [], b""),
+    keys=None,
+):
+    """Answer Cloud Run reads in order, and IAM reads from the keyword arguments."""
     pending = iter(responses)
     commands = []
 
@@ -58,6 +65,17 @@ def stub_gcloud(monkeypatch, *responses, project_policy=(0, {"bindings": []}, b"
                 args, code, json.dumps(data).encode(), err
             )
         assert "--project=example-project" in args
+        if args[1:3] == ["iam", "service-accounts"]:
+            # The keys check. Not counted among the Cloud Run commands either.
+            if args[3] == "list":
+                code, data, err = accounts
+            else:
+                assert args[3:5] == ["keys", "list"] and "--managed-by=user" in args
+                email = args[5].removeprefix("--iam-account=")
+                code, data, err = (keys or {}).get(email, (0, [], b""))
+            return subprocess.CompletedProcess(
+                args, code, json.dumps(data).encode(), err
+            )
         assert args[:3] == ["gcloud", "run", "services"]
         assert args[3] in {"list", "get-iam-policy"}
         commands.append(args)
@@ -185,7 +203,7 @@ def test_failed_policy_preserves_findings_and_redacts_errors(monkeypatch, capsys
     stub_gcloud(monkeypatch, (0, services, b""), (1, {}, b"private fake error details"))
     assert main(SCAN) == 1
     out = capsys.readouterr().out
-    assert "Coverage incomplete (1/2 listed services checked)" in out
+    assert "Coverage incomplete (1/2 listed services checked" in out
     assert "services/worker" in out and "storefront" in out
     assert "private fake" not in out
 
@@ -335,9 +353,10 @@ def test_progress_precedes_reads_and_respects_output_mode(
         assert "Discovering Cloud Run services" in updates[0]
         assert "Checking Cloud Run service 1/2" in updates[1]
         assert "Checking Cloud Run service 2/2" in updates[2]
-        assert "Reading project roles" in updates[2]
+        assert "Listing service accounts" in updates[2]
+        assert "Reading project roles" in updates[3]
     else:
-        assert updates == ["", "", ""] and not output.err
+        assert updates == ["", "", "", ""] and not output.err
     if as_json:
         assert json.loads(output.out)["coverage"]["checked"] == 1
 
@@ -498,6 +517,8 @@ def test_all_projects_text_lists_quiet_projects_on_one_line(
             return subprocess.CompletedProcess(
                 args, 0, json.dumps(inventory).encode(), b""
             )
+        if args[1:3] == ["iam", "service-accounts"]:
+            return subprocess.CompletedProcess(args, 0, b"[]", b"")
         if args[1:3] == ["projects", "get-iam-policy"]:
             return subprocess.CompletedProcess(args, 0, b'{"bindings": []}', b"")
         if "--project=off" in args:
@@ -509,7 +530,7 @@ def test_all_projects_text_lists_quiet_projects_on_one_line(
     assert main(["scan", "--all-projects"]) == 0
     out = capsys.readouterr().out
     assert "4/4 listed projects fully checked" in out
-    assert out.count("Cloud Run exposure · ") == 2
+    assert out.count("Exposure and access · ") == 2
     assert "No Cloud Run services (2): empty-a, empty-b" in out
     assert "Cloud Run API not enabled (1): off" in out
 
@@ -607,6 +628,8 @@ def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
                 b'[{"projectId":"good-project"},{"projectId":"denied-project"}]',
                 b"",
             )
+        if args[1:3] == ["iam", "service-accounts"]:
+            return subprocess.CompletedProcess(args, 0, b"[]", b"")
         if args[1:3] == ["projects", "get-iam-policy"]:
             assert args[3] == "good-project"
             return subprocess.CompletedProcess(args, 0, b'{"bindings": []}', b"")
@@ -626,7 +649,7 @@ def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
         main(["scan", "--all-projects", "--intent-file", str(decisions), "--json"]) == 1
     )
     report = json.loads(capsys.readouterr().out)
-    assert len(seen) == 4 and report["scope"] == "all-projects"
+    assert len(seen) == 6 and report["scope"] == "all-projects"
     assert report["coverage"]["status"] == "incomplete"
     assert (report["coverage"]["checked"], report["coverage"]["listed"]) == (1, 2)
     failed, good = report["projects"]
@@ -679,6 +702,7 @@ def test_project_without_the_cloud_run_api_is_a_complete_empty_result(
             "errors": [],
             "errors_omitted": 0,
             "api_enabled": False,
+            "service_accounts": {"listed": 0, "checked": 0},
         }
         assert report["findings"] == []
     else:
@@ -711,6 +735,8 @@ def test_all_projects_stays_complete_when_some_have_no_cloud_run_api(
         if args[1:3] == ["projects", "list"]:
             inventory = b'[{"projectId":"app-project"},{"projectId":"empty-project"}]'
             return subprocess.CompletedProcess(args, 0, inventory, b"")
+        if args[1:3] == ["iam", "service-accounts"]:
+            return subprocess.CompletedProcess(args, 0, b"[]", b"")
         if "--project=empty-project" in args:
             return subprocess.CompletedProcess(args, 1, b"", api_off("empty-project"))
         return subprocess.CompletedProcess(args, 0, b"[]", b"")
@@ -760,7 +786,11 @@ def test_public_service_with_a_broad_role_gets_a_second_high_finding(
     assert main([*SCAN, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["schema_version"] == 2
-    assert report["checks"] == [cloud_run.RULE, cloud_run.IDENTITY_RULE]
+    assert report["checks"] == [
+        cloud_run.RULE,
+        cloud_run.IDENTITY_RULE,
+        iam.KEY_RULE,
+    ]
     identity, api, web = report["findings"]
     # The broad identity is its own high finding and sorts first.
     assert identity["rule"] == cloud_run.IDENTITY_RULE
@@ -860,3 +890,135 @@ def test_project_policy_is_not_read_when_nothing_is_public(monkeypatch, capsys):
     )
     assert main([*SCAN, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["findings"] == []
+
+
+KEYED = "deployer@example-project.iam.gserviceaccount.com"
+KEY_ID = "0123456789abcdef0123456789abcdef01234567"
+
+
+def key(key_id=KEY_ID, account=KEYED, **fields):
+    return {
+        "name": f"projects/example-project/serviceAccounts/{account}/keys/{key_id}",
+        "validAfterTime": "2024-11-16T05:00:00Z",
+        "validBeforeTime": "9999-12-31T23:59:59Z",
+        **fields,
+    }
+
+
+def test_user_managed_keys_are_findings_and_broad_roles_make_them_high(
+    monkeypatch, capsys
+):
+    monkeypatch.setenv("COLUMNS", "200")
+    accounts = [{"email": KEYED}, {"email": OWN_ACCOUNT}, {"email": DEFAULT_ACCOUNT}]
+    keys = {
+        KEYED: (0, [key()], b""),
+        OWN_ACCOUNT: (
+            0,
+            [
+                key("a" * 40, OWN_ACCOUNT),
+                key("b" * 40, OWN_ACCOUNT, disabled=True),
+                key("c" * 40, OWN_ACCOUNT, validBeforeTime="2020-01-01T00:00:00Z"),
+            ],
+            b"",
+        ),
+    }
+    policy = {
+        "bindings": [{"role": "roles/editor", "members": [f"serviceAccount:{KEYED}"]}]
+    }
+    stubs = {"accounts": (0, accounts, b""), "keys": keys}
+    stub_gcloud(monkeypatch, (0, [], b""), project_policy=(0, policy, b""), **stubs)
+    assert main([*SCAN, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["service_accounts"] == {"listed": 3, "checked": 3}
+    broad, plain = report["findings"]
+    assert broad["id"] == (
+        f"{iam.KEY_RULE}:projects/example-project/serviceAccounts/{KEYED}/keys/{KEY_ID}"
+    )
+    assert broad["rule"] == iam.KEY_RULE and broad["severity"] == "high"
+    assert broad["evidence"] == {
+        "service_account": KEYED,
+        "account_disabled": False,
+        "created_at": "2024-11-16T05:00:00Z",
+        "expires_at": None,
+        "project_roles": ["roles/editor"],
+    }
+    assert "copy of this key" in broad["next_step"]
+    # Disabled and expired keys cannot be used, so only the live one is reported.
+    assert plain["resource"].endswith("/keys/" + "a" * 40)
+    assert plain["severity"] == "info" and plain["evidence"]["project_roles"] == []
+
+    stub_gcloud(monkeypatch, (0, [], b""), project_policy=(0, policy, b""), **stubs)
+    assert main(SCAN) == 0
+    out = capsys.readouterr().out
+    assert "3/3 service accounts checked" in out
+    assert "User-managed keys on 2 service accounts" in out
+    row = next(line for line in out.splitlines() if line.startswith("deployer"))
+    assert row.split() == [
+        "deployer",
+        "2024-11-16",
+        "never",
+        "Editor",
+        "needs",
+        "review",
+    ]
+    assert KEY_ID not in out
+
+
+def test_key_reads_that_fail_keep_other_findings_and_mark_coverage(monkeypatch, capsys):
+    accounts = [{"email": KEYED}, {"email": OWN_ACCOUNT}, {"email": "--flag=bad"}]
+    keys = {KEYED: (1, [], b"PERMISSION_DENIED"), OWN_ACCOUNT: (0, [key()], b"")}
+    stub_gcloud(monkeypatch, (0, [], b""), accounts=(0, accounts, b""), keys=keys)
+    assert main([*SCAN, "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["service_accounts"] == {"listed": 3, "checked": 1}
+    assert len(report["findings"]) == 1
+    resources = [error["resource"] for error in report["coverage"]["errors"]]
+    assert resources == [
+        "projects/example-project service accounts",
+        f"projects/example-project/serviceAccounts/{KEYED}",
+    ]
+    assert "--flag" not in json.dumps(report)
+
+
+def test_unreadable_account_inventory_leaves_the_count_unknown(monkeypatch, capsys):
+    stub_gcloud(monkeypatch, (0, [], b""), accounts=(1, [], b"PERMISSION_DENIED"))
+    assert main(SCAN) == 1
+    out = capsys.readouterr().out
+    assert "service account inventory unavailable" in out
+    assert "gcloud iam service-accounts list --project=example-project" in out
+
+
+def test_app_scan_leaves_keys_out(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".oidome").mkdir()
+    (tmp_path / ".oidome/intent.txt").write_text(
+        f"{iam.KEY_RULE}:projects/example-project/serviceAccounts/{KEYED}/keys/{KEY_ID}"
+        " # used by CI\n"
+    )
+    # With no account inventory to hand out, the stub fails if one is requested.
+    stub_gcloud(
+        monkeypatch, (0, [service("web", ingress="internal")], b""), accounts=None
+    )
+    assert main([*SCAN, "--service", "web", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["checks"] == [cloud_run.RULE, cloud_run.IDENTITY_RULE]
+    assert report["coverage"]["service_accounts"] is None
+    assert "intent_review" not in report
+
+
+def test_key_decisions_are_remembered_with_their_reason(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".oidome").mkdir()
+    (tmp_path / ".oidome/intent.txt").write_text(
+        f"{iam.KEY_RULE}:projects/example-project/serviceAccounts/{KEYED}/keys/{KEY_ID}"
+        " # used by CI\n"
+    )
+    stub_gcloud(
+        monkeypatch,
+        (0, [], b""),
+        accounts=(0, [{"email": KEYED}], b""),
+        keys={KEYED: (0, [key()], b"")},
+    )
+    assert main([*SCAN, "--json"]) == 0
+    finding = json.loads(capsys.readouterr().out)["findings"][0]
+    assert finding["intentional"] and finding["intent_reason"] == "used by CI"

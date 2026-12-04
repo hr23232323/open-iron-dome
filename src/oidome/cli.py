@@ -8,7 +8,7 @@ import textwrap
 from itertools import zip_longest
 from pathlib import Path
 
-from oidome import __version__, cloud_run
+from oidome import __version__, cloud_run, iam
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
@@ -25,7 +25,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"oidome {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    scan = commands.add_parser("scan", help="Check Google Cloud Run exposure settings.")
+    scan = commands.add_parser(
+        "scan", help="Check exposure and access in Google Cloud."
+    )
     scope = scan.add_mutually_exclusive_group(required=True)
     scope.add_argument(
         "--project",
@@ -122,6 +124,24 @@ def _print_identity(findings, color):
     _print_table(headers, rows, [""] * len(rows), color)
 
 
+def _print_keys(findings, color):
+    rows = []
+    for finding in findings:
+        evidence = finding["evidence"]
+        account = _account_label(evidence["service_account"]).removeprefix("the ")
+        created = (evidence["created_at"] or "unknown")[:10]
+        expires = (evidence["expires_at"] or "never")[:10]
+        roles = evidence.get("project_roles") or []
+        role = " and ".join(
+            label
+            for name, label in (("roles/owner", "Owner"), ("roles/editor", "Editor"))
+            if name in roles
+        )
+        rows.append((account, created, expires, role, _review(finding)))
+    headers = ("Service account", "Key created", "Expires", "Role", "Review")
+    _print_table(headers, rows, [""] * len(rows), color)
+
+
 def _print_table(headers, rows, details, color):
     widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
     separators = 2 * (len(headers) - 1)
@@ -162,13 +182,21 @@ def _print_report(report, hint=True):
     color = styled and not os.environ.get("NO_COLOR")
     dome_top = "  .---.   OIDome · " if styled else ""
     dome_base = " /_____\\  " if styled else ""
-    print(_tint(f"{dome_top}Cloud Run exposure", "1;36", color), "·", report["project"])
+    print(
+        _tint(f"{dome_top}Exposure and access", "1;36", color), "·", report["project"]
+    )
     listed = coverage["listed"]
     count = (
         "service inventory unavailable"
         if listed is None
         else (f"{coverage['checked']}/{listed} listed services checked")
     )
+    if accounts := coverage["service_accounts"]:
+        count += ", " + (
+            "service account inventory unavailable"
+            if accounts["listed"] is None
+            else f"{accounts['checked']}/{accounts['listed']} service accounts checked"
+        )
     status = coverage["status"]
     coverage_label = _tint(
         f"Coverage {status}", "32" if status == "complete" else "33", color
@@ -179,28 +207,17 @@ def _print_report(report, hint=True):
     findings = report["findings"]
     exposure = [item for item in findings if item["rule"] == cloud_run.RULE]
     identity = [item for item in findings if item["rule"] == cloud_run.IDENTITY_RULE]
-    if findings:
-        if exposure:
-            noun = "service" if len(exposure) == 1 else "services"
-            print(f"\nPublic invocation configured on {len(exposure)} {noun}")
-            print(
-                "Ingress allows internet traffic. The app may still require sign-in.\n"
-            )
-            _print_exposure(exposure, color)
-        if identity:
-            noun = "service" if len(identity) == 1 else "services"
-            print(f"\nBroad project access on {len(identity)} public {noun}")
-            print("Whoever takes over one of these can change most of the project.\n")
-            _print_identity(identity, color)
-        if report["findings_omitted"]:
-            print(f"Additional findings: {report['findings_omitted']}")
-        if hint and any(not finding["intentional"] for finding in findings):
-            print("\n" + REVIEW_HINT)
+    keys = [item for item in findings if item["rule"] == iam.KEY_RULE]
+    if exposure:
+        noun = "service" if len(exposure) == 1 else "services"
+        print(f"\nPublic invocation configured on {len(exposure)} {noun}")
+        print("Ingress allows internet traffic. The app may still require sign-in.\n")
+        _print_exposure(exposure, color)
     elif listed is None:
         print("Findings unavailable because service discovery failed.")
     elif not coverage["api_enabled"]:
         print("The Cloud Run API is not enabled here, so there are no services.")
-    elif coverage["status"] == "complete" and listed == 0:
+    elif listed == 0 and not report.get("services_requested"):
         print("No Cloud Run services found.")
     elif coverage["checked"]:
         print(
@@ -208,6 +225,25 @@ def _print_report(report, hint=True):
         )
     else:
         print("No services could be checked.")
+    if identity:
+        noun = "service" if len(identity) == 1 else "services"
+        print(f"\nBroad project access on {len(identity)} public {noun}")
+        print("Whoever takes over one of these can change most of the project.\n")
+        _print_identity(identity, color)
+    if keys:
+        holders = len({item["evidence"]["service_account"] for item in keys})
+        noun = "service account" if holders == 1 else "service accounts"
+        print(f"\nUser-managed keys on {holders} {noun}")
+        print("Anyone with a copy of a key file can act as its account.\n")
+        _print_keys(keys, color)
+    elif accounts and accounts["listed"] is not None:
+        print(
+            ("\n" if findings else "") + "No user-managed service account keys found."
+        )
+    if report["findings_omitted"]:
+        print(f"Additional findings: {report['findings_omitted']}")
+    if hint and any(not finding["intentional"] for finding in findings):
+        print("\n" + REVIEW_HINT)
 
     _print_diagnostics(report)
 
@@ -245,7 +281,7 @@ def _print_diagnostics(report):
 def _print_all(report):
     coverage = report["coverage"]
     total = coverage["listed"]
-    print("Cloud Run exposure · all visible projects")
+    print("Exposure and access · all visible projects")
     count = (
         "project inventory unavailable"
         if total is None

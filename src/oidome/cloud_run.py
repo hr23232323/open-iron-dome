@@ -6,8 +6,10 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from oidome import iam
 from oidome.gcloud import ReadError
 from oidome.gcloud import read as _read
+from oidome.iam import BROAD_ROLES, KEY_RULE, ROLE_LIMIT
 
 # Each rule is one decision an owner can confirm on its own.
 RULE = "gcp.cloud-run.unrestricted-invoker"
@@ -20,16 +22,13 @@ LAST_MODIFIER = "serving.knative.dev/lastModifier"
 URLS = "run.googleapis.com/urls"
 RUN_URL = re.compile(r"https://[a-z0-9.-]+\.run\.app/?")
 REASON_LIMIT = 200
-# Project roles that let an account change almost anything. A public service
-# running as one of these hands that power to whoever takes the service over.
-BROAD_ROLES = ("roles/owner", "roles/editor")
 BROAD_NEXT_STEP = (
     "Run this service as a dedicated service account with only the roles it needs."
 )
-ROLE_NAME = re.compile(
-    r"(?:roles|projects/[a-z0-9.:-]+/roles|organizations/[0-9]+/roles)/[A-Za-z0-9_.]+"
+SERVICE_KEY = re.compile(
+    rf"(?:{re.escape(RULE)}|{re.escape(IDENTITY_RULE)})"
+    r":projects/[^/]+/locations/([^/]+)/services/([^/]+)"
 )
-ROLE_LIMIT = 20
 SERVICE_FORMAT = (
     f'json(metadata.name,metadata.labels."{LOCATION}",'
     f'metadata.annotations."{INGRESS}",metadata.annotations."{INVOKER_DISABLED}",'
@@ -38,9 +37,10 @@ SERVICE_FORMAT = (
     "status.url,status.conditions[].type,status.conditions[].lastTransitionTime)"
 )
 REPORT_LIMIT = 100
-# Each project is its own quota consumer, so a few at a time is safe. Checking
+# Each project is its own quota consumer, so several at a time is safe. Checking
 # 27 real projects one by one took two minutes, longer than many agent timeouts.
-PROJECT_WORKERS = 6
+# gcloud.py caps the total number of gcloud processes.
+PROJECT_WORKERS = 8
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
 # Principals that make a grant public. allAuthenticatedUsers is any Google account.
@@ -64,6 +64,10 @@ class Scan:
     listed: int | None = None
     checked: int = 0
     api_enabled: bool = True
+    # None until the service account inventory has been read.
+    accounts_listed: int | None = None
+    accounts_checked: int = 0
+    keys_in_scope: bool = False
     findings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
@@ -88,8 +92,17 @@ class Scan:
         return {
             "schema_version": 2,
             "project": self.project,
-            "checks": list(RULES),
-            "coverage": {**self.coverage(), "api_enabled": self.api_enabled},
+            "checks": [*RULES, KEY_RULE] if self.keys_in_scope else list(RULES),
+            "coverage": {
+                **self.coverage(),
+                "api_enabled": self.api_enabled,
+                "service_accounts": {
+                    "listed": self.accounts_listed,
+                    "checked": self.accounts_checked,
+                }
+                if self.keys_in_scope
+                else None,
+            },
             "findings": findings[:REPORT_LIMIT],
             "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
         }
@@ -214,30 +227,8 @@ def _evidence(project, region, name, annotations):
     return {"ingress": ingress, "invocation": grant} if grant else None
 
 
-def _project_roles(project):
-    """Map each member of the project IAM policy to its project-level roles."""
-    policy, warned = _read(["projects", "get-iam-policy", project], "json(bindings)")
-    if warned:
-        raise ReadError("gcloud warned while reading the project IAM policy.")
-    if not isinstance(policy, dict) or not isinstance(policy.get("bindings", []), list):
-        raise ReadError("Invalid project IAM policy.")
-    roles = {}
-    for binding in policy.get("bindings", []):
-        if (
-            not isinstance(binding, dict)
-            or not isinstance(binding.get("role"), str)
-            or not isinstance(binding.get("members"), list)
-        ):
-            raise ReadError("Invalid project IAM binding.")
-        if ROLE_NAME.fullmatch(binding["role"]):
-            for member in binding["members"]:
-                if isinstance(member, str):
-                    roles.setdefault(member, set()).add(binding["role"])
-    return roles
-
-
-def _add_runtime_roles(result, progress):
-    """Say what each public service's runtime account can do to the project.
+def _add_roles(result, progress):
+    """Say what the accounts behind each finding can do to the project.
 
     A public service running with a broad role gets a second finding, so the
     owner can accept "this is public" without also accepting "this is Editor".
@@ -245,21 +236,19 @@ def _add_runtime_roles(result, progress):
     if not result.findings:
         return
     if progress:
-        progress("Reading project roles of runtime accounts…")
+        progress("Reading project roles…")
     try:
-        roles = _project_roles(result.project)
+        roles = iam.project_roles(result.project)
     except ReadError as exc:
         result.error(f"projects/{result.project} IAM policy", exc)
         roles = None
+    iam.add_key_roles(result, roles)
     identity = []
     for finding in result.findings:
+        if finding["rule"] != RULE:
+            continue
         account = finding["context"]["runtime_service_account"]
-        held = None
-        if roles is not None and account:
-            held = sorted(
-                roles.get(f"serviceAccount:{account}", ()),
-                key=lambda role: (role not in BROAD_ROLES, role),
-            )
+        held = iam.held_roles(roles, account)
         finding["context"]["runtime_account_project_roles"] = (
             None if held is None else held[:ROLE_LIMIT]
         )
@@ -292,6 +281,17 @@ def _collect(project, progress, services_requested=()):
             "with --project YOUR_PROJECT_ID.",
         )
         return result
+    _collect_services(result, progress, services_requested)
+    if not services_requested:
+        # An app scan is about the chosen services. Keys belong to the project.
+        result.keys_in_scope = True
+        iam.collect_keys(result, progress)
+    _add_roles(result, progress)
+    return result
+
+
+def _collect_services(result, progress, services_requested):
+    project = result.project
     if progress:
         progress("Discovering Cloud Run services…")
     try:
@@ -307,7 +307,7 @@ def _collect(project, progress, services_requested=()):
     except ReadError as exc:
         if exc.api_off_in != project:
             result.error(project, exc)
-            return result
+            return
         # Google deletes Cloud Run resources when the API is disabled, so a
         # project with the API off has no services. This is a complete answer.
         result.api_enabled = False
@@ -365,8 +365,6 @@ def _collect(project, progress, services_requested=()):
                     "next_step": NEXT_STEP,
                 }
             )
-    _add_runtime_roles(result, progress)
-    return result
 
 
 def _review(result, intentional_ids, reasons=None):
@@ -402,16 +400,13 @@ def scan(
     lines = {}
     for line, key in (intent_lines or {}).items():
         # Keep malformed entries visible, but ignore decisions outside this scope.
-        parts = key.split("/")
-        if (
-            len(parts) == 6
-            and parts[0] in {f"{rule}:projects" for rule in RULES}
-            and parts[2] == "locations"
-            and parts[4] == "services"
-        ):
-            _, owner, _, region, _, name = parts
-            if owner != project or (
-                services and name not in services and f"{region}/{name}" not in services
+        owner = re.match(r"[a-z0-9.-]+:projects/([^/]+)/", key)
+        if owner and owner.group(1) != project:
+            continue
+        if owner and services:
+            service = SERVICE_KEY.fullmatch(key)
+            if not service or not {service[2], f"{service[1]}/{service[2]}"} & set(
+                services
             ):
                 continue
         lines[line] = key
@@ -470,7 +465,7 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
     report = {
         "schema_version": 2,
         "scope": "all-projects",
-        "checks": list(RULES),
+        "checks": [*RULES, KEY_RULE],
         "coverage": coverage,
         "projects": reports,
     }

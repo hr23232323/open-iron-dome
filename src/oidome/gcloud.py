@@ -8,8 +8,9 @@ import subprocess
 import threading
 
 # Scans fan out across projects and accounts. This caps how many gcloud
-# processes run at once, however the callers nest their own pools.
-_SLOTS = threading.BoundedSemaphore(8)
+# processes run at once, however the callers nest their own pools. Each one is
+# a Python process, so the cap follows the machine's size.
+_SLOTS = threading.BoundedSemaphore(min(16, 2 * (os.cpu_count() or 4)))
 
 # gcloud prints this on every command when it impersonates a service account,
 # which is how many people use read-only credentials. It says nothing about

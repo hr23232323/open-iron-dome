@@ -8,8 +8,8 @@ OIDome grows one area at a time, in the order below. An area is done when it has
 |---|---|---|---|
 | 1 | Cloud Run exposure | Alpha | Which services can anyone on the internet call? |
 | 2 | Cloud Run runtime identity | Alpha | What could a public service do to the project if it were taken over? |
-| 3 | Service account keys | Next | Which accounts have long-lived keys someone could have copied? |
-| 4 | Project access | Backlog | Which accounts and people hold broad roles on the project? |
+| 3 | Service account keys | Alpha | Which accounts have long-lived keys someone could have copied? |
+| 4 | Project access | Next | Which accounts and people hold broad roles on the project? |
 | 5 | Storage bucket exposure | Backlog | Which buckets can anyone read or list? |
 | 6 | Recent changes | Backlog | Which keys, grants and public settings changed, and who changed them? |
 
@@ -33,3 +33,19 @@ Each public service's finding lists its runtime account's project roles. When th
 - Only project-level roles are read. Roles inherited from a folder or organization, and grants on single resources, are not.
 - Only Owner and Editor produce the high finding. Other powerful roles, such as one that can change IAM, do not yet.
 - Roles are read only for public services. A private service running as Editor is not reported.
+
+### 3. Service account keys
+
+Each usable user-managed key is a finding with its creation and expiry dates. Severity is high when the key's account holds Owner or Editor on the project.
+
+- Keys are not checked in an app scan (`--service`), because they belong to the project.
+- Disabled and expired keys are skipped. Someone with IAM access could re-enable a disabled key.
+- Whether a key is still used is not known. Last-use times need the Policy Intelligence API.
+- Only project-level roles decide severity, with the same limits as area 2.
+- Keys held by people (SSH keys, API keys, HMAC keys) are not covered.
+
+### Report and speed
+
+- An all-projects report for 27 projects with 58 findings is about 55 KB. Each finding repeats its ID, resource and next step.
+- Top-level `coverage.listed` and `coverage.checked` count Cloud Run services only. Service accounts are counted under `coverage.service_accounts`.
+- One project with 13 service accounts takes about 30 seconds, and 27 projects take about 40. Most of that is gcloud start-up, once per read.

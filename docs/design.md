@@ -49,6 +49,10 @@ A project with the Cloud Run API off is a complete result with no services, beca
 
 The report includes up to 100 findings and 100 coverage errors, with separate counts for omitted entries. A failed inventory read leaves the listed count unknown. A warning during discovery marks overall coverage incomplete even when gcloud returns services. The one warning ignored is gcloud's notice that it is impersonating a service account, because it appears on every command and says nothing about the read.
 
+The keys check lists the project's service accounts, then each account's user-managed keys. It needs `iam.serviceAccounts.list` and `iam.serviceAccountKeys.list`. Each usable key is a finding under `gcp.iam.user-managed-key` with `created_at`, `expires_at` (null when it never expires), `account_disabled` and the account's `project_roles`. It is `high` when those roles include Owner or Editor. Disabled and expired keys are skipped. `coverage.service_accounts` counts accounts listed and checked, and is null in an app scan, which leaves keys out.
+
+All checks share one read of the project IAM policy, made only when there is a finding to explain. gcloud processes are capped at twice the CPU count, up to 16.
+
 ## Running before a PyPI release
 
 Agents and people can run the CLI straight from GitHub with `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome`. Skills should pin a tag or commit once releases exist.
