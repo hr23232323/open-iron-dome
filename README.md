@@ -1,14 +1,42 @@
 # OIDome
 
-An open-source "Iron Dome" for indie developers who run their own apps. It starts with Google Cloud and answers three questions:
+An open-source "Iron Dome" for indie developers who run their own apps. Point it at your cloud and it answers three questions:
 
-- **What's exposed?** Public Cloud Run services and Storage buckets.
-- **Who has access?** Service accounts with user-managed keys or broad project roles.
-- **What changed?** Recent keys, role grants and public-access settings, and who made them.
+- **What's exposed?** Services and storage that anyone on the internet can reach.
+- **Who has access?** Accounts, keys and roles with more power than they need.
+- **What changed?** New keys, new grants and newly public resources, and who made the change.
 
-> **Status: pre-alpha.** The CLI installs but `oidome scan` does not scan anything yet. The first milestone is `oidome scan --project PROJECT_ID`.
+Google Cloud comes first. AWS and other providers come after.
 
-`open-iron-dome` is the working repo name and `oidome` is the CLI. The public name may change.
+## Roadmap
+
+OIDome is pre-alpha. This table shows what works today and what doesn't yet.
+
+✅ you can use it today &nbsp;·&nbsp; ○ not built yet
+
+| | Backlog | Next | Alpha | Stable |
+|---|:-:|:-:|:-:|:-:|
+| **Basics** | | | | |
+| `oidome` CLI runs from a checkout | | | ✅ | |
+| **Google Cloud** | | | | |
+| Exposure: public Cloud Run services and Storage buckets | | ○ | | |
+| Mark a public resource as intentional | ○ | | | |
+| Access: service accounts with keys or broad roles | ○ | | | |
+| Changes: recent keys, role grants and public access | ○ | | | |
+| **Agents** | | | | |
+| Skills for Claude Code, Codex and OpenCode | ○ | | | |
+| One-command install | ○ | | | |
+| **Later** | | | | |
+| Scheduled monitoring across projects | ○ | | | |
+| Trace changes back to GitHub deployments | ○ | | | |
+| AWS | ○ | | | |
+| Other clouds | ○ | | | |
+| Runtime abuse detection | ○ | | | |
+
+- **Backlog:** planned, not started.
+- **Next:** being built now.
+- **Alpha:** works, but may change or break.
+- **Stable:** tested on real projects and safe to rely on.
 
 ## Built for agents
 
@@ -17,8 +45,8 @@ OIDome is meant to be handed to your coding agent (Claude Code, Codex, OpenCode)
 ## Principles
 
 - **Read-only.** OIDome never changes your cloud. Fixes are printed as commands for you to run.
-- **Local.** It runs on your machine with your own Google credentials. They never leave it.
-- **No telemetry.** OIDome sends nothing anywhere except requests to Google Cloud.
+- **Local.** It runs on your machine with your own cloud credentials. They never leave it.
+- **No telemetry.** OIDome sends nothing anywhere except requests to your cloud provider.
 
 ## Docs
 
@@ -26,6 +54,8 @@ OIDome is meant to be handed to your coding agent (Claude Code, Codex, OpenCode)
 - [AGENTS.md](AGENTS.md): rules for agents working in this repo
 - [Contributing](CONTRIBUTING.md): rules for humans
 - [Security](SECURITY.md): reporting a vulnerability
+
+`open-iron-dome` is the working repo name and `oidome` is the CLI. The public name may change.
 
 ## License
 

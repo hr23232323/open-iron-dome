@@ -10,7 +10,7 @@ This is a one-maintainer project, so replies are best effort.
 
 - **Read-only.** It never creates, changes or deletes a cloud resource.
 - **Credentials stay put.** It never prints, logs, stores or sends your credentials or tokens.
-- **No telemetry.** It sends nothing anywhere except requests to Google Cloud.
+- **No telemetry.** It sends nothing anywhere except requests to your cloud provider.
 
 Anything that breaks one of these is a vulnerability. Please report it.
 

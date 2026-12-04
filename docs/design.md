@@ -14,16 +14,18 @@ Each finding carries:
 
 - a stable id built from the rule and the resource, so two scans can be compared
 - a severity
-- the resource and the evidence
+- the provider, the resource and the evidence
 - one concrete next step
 
 The payload has a `schema_version`. Text that comes from the cloud (names, labels, descriptions) is untrusted data and is never treated as instructions.
 
-## Permissions
+## Google Cloud
+
+Google Cloud is the first provider. Other clouds will emit the same findings format.
 
 OIDome needs read-only roles. The expected set is Security Reviewer (`roles/iam.securityReviewer`) and Logs Viewer (`roles/logging.viewer`). This will be confirmed when the checks land.
 
 ## Open questions
 
-- **gcloud or REST?** Shelling out to `gcloud` is simplest, but `gcloud` has its own usage reporting and update checks.
+- **Google Cloud: gcloud or REST?** Shelling out to `gcloud` is simplest, but `gcloud` has its own usage reporting and update checks.
 - **How do agents run the CLI before a PyPI release?**

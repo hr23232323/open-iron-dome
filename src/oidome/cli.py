@@ -10,12 +10,12 @@ EXIT_NOT_IMPLEMENTED = 2
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="oidome",
-        description="Read-only security scanner for Google Cloud.",
+        description="Read-only cloud security scanner.",
     )
     parser.add_argument("--version", action="version", version=f"oidome {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    scan = commands.add_parser("scan", help="Scan one Google Cloud project.")
+    scan = commands.add_parser("scan", help="Scan one project. Google Cloud for now.")
     scan.add_argument("--project", required=True, help="Google Cloud project ID.")
     scan.add_argument("--json", action="store_true", help="Print findings as JSON.")
 
