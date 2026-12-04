@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -104,7 +105,7 @@ def test_failed_policy_preserves_findings_and_redacts_errors(monkeypatch, capsys
     assert main(SCAN) == 1
     out = capsys.readouterr().out
     assert "Coverage incomplete (1/2 listed services checked)" in out
-    assert "services/worker" in out and "services/storefront" in out
+    assert "services/worker" in out and "storefront" in out
     assert "private fake" not in out
 
 
@@ -164,7 +165,7 @@ def test_report_limit_prioritizes_findings_needing_review(
     )
     assert main([*SCAN, "--intent-file", str(intent)]) == 0
     out = capsys.readouterr().out
-    assert "needs review" in out and "/services/zzz" in out
+    assert "needs review" in out and "zzz" in out
     assert "Additional findings: 1" in out
 
 
@@ -226,3 +227,60 @@ def test_list_failure_diagnostic(monkeypatch, capsys, stderr, expected):
     assert expected in out
     assert "gcloud run services list --project=example-project" in out
     assert "Findings unavailable" in out
+
+
+@pytest.mark.parametrize(
+    ("tty", "as_json"), [(True, False), (False, False), (True, True)]
+)
+def test_progress_precedes_reads_and_respects_output_mode(
+    monkeypatch, capsys, tty, as_json
+):
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: tty)
+    public = service("storefront", **{"invoker-iam-disabled": "true"})
+    pending = [service("worker"), public]
+    stub_gcloud(monkeypatch, (0, pending, b""), (1, {}, b"denied"))
+    run = subprocess.run
+    updates = []
+
+    def observe(*args, **kwargs):
+        updates.append(capsys.readouterr().err)
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    assert main([*SCAN, "--json"] if as_json else SCAN) == 1
+    output = capsys.readouterr()
+    if tty and not as_json:
+        assert "Discovering Cloud Run services" in updates[0]
+        assert "Checking Cloud Run service 1/2" in updates[1]
+        assert "Checking Cloud Run service 2/2" in output.err
+    else:
+        assert updates == ["", ""] and not output.err
+    if as_json:
+        assert json.loads(output.out)["coverage"]["checked"] == 1
+
+
+def test_table_is_readable_with_long_names_and_preserves_both_reasons(
+    monkeypatch, capsys
+):
+    monkeypatch.setenv("COLUMNS", "60")
+    public = service(
+        "customer-dashboard-preview-for-staging", **{"invoker-iam-disabled": "true"}
+    )
+    policy = {"bindings": [{"role": "roles/run.invoker", "members": ["allUsers"]}]}
+    stub_gcloud(monkeypatch, (0, [public, service("shop")], b""), (0, policy, b""))
+    assert main(SCAN) == 0
+    out = capsys.readouterr().out
+    assert "Public invocation configured on 2 services" in out
+    table = out[out.index("Service ") : out.index("\n\nTo mark")]
+    assert all(len(line) <= 60 for line in table.splitlines())
+    for label in (
+        "Service",
+        "Region",
+        "Why it matched",
+        "Review",
+        "Everyone",
+        "Invoker",
+        "needs review",
+    ):
+        assert label in table
+    assert "projects/" not in table

@@ -20,7 +20,7 @@ Use the **ID** column in the Google Cloud Console project picker. When gcloud re
 
 The first check looks for Cloud Run services with unrestricted ingress and either a disabled Invoker IAM check or an unconditional service-level Invoker grant to `allUsers`. It reads configuration. Application login, inherited roles and load balancer routes are outside its scope.
 
-Add `--json` for findings and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
+In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
 
 To remember an intentional exposure, copy its full finding ID into a local text file, one ID per line. Pass `--intent-file ./intentional.txt` on later scans. Findings that need review appear first. Remove an ID to put it back up for review.
 

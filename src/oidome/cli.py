@@ -1,7 +1,10 @@
 import argparse
 import json
 import re
+import shutil
+import sys
 import textwrap
+from itertools import zip_longest
 from pathlib import Path
 
 from oidome import __version__, cloud_run
@@ -33,9 +36,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_findings(findings):
+    headers = ("Service", "Region", "Why it matched", "Review")
+    rows = []
+    for finding in findings:
+        _, region, _, name = finding["resource"].rsplit("/", 3)
+        review = "intentional" if finding["intentional"] else "needs review"
+        invocation = finding["evidence"]["invocation"]
+        reason = {
+            "allUsers has roles/run.invoker": "Everyone has the Invoker role",
+            "Invoker IAM check disabled": "Invoker IAM check is off",
+        }.get(invocation, invocation)
+        rows.append((name, region, reason, review))
+
+    widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
+    available = max(24, shutil.get_terminal_size().columns - 6)
+    while sum(widths) > available:
+        widest = widths.index(max(widths))
+        widths[widest] -= 1
+
+    def print_row(row):
+        columns = [
+            textwrap.wrap(cell, width) for cell, width in zip(row, widths, strict=True)
+        ]
+        for line in zip_longest(*columns, fillvalue=""):
+            print(
+                "  ".join(
+                    cell.ljust(width) for cell, width in zip(line, widths, strict=True)
+                ).rstrip()
+            )
+
+    print_row(headers)
+    print("  ".join("-" * width for width in widths))
+    for row in rows:
+        print_row(row)
+
+
 def _print_report(report):
     coverage = report["coverage"]
-    print(f"Cloud Run unrestricted ingress and Invoker check for {report['project']}")
+    print(f"Cloud Run exposure · {report['project']}")
     listed = coverage["listed"]
     count = (
         "service inventory unavailable"
@@ -43,6 +82,33 @@ def _print_report(report):
         else (f"{coverage['checked']}/{listed} listed services checked")
     )
     print(f"Coverage {coverage['status']} ({count})")
+    findings = report["findings"]
+    if findings:
+        total = len(findings) + report["findings_omitted"]
+        noun = "service" if total == 1 else "services"
+        print(f"\nPublic invocation configured on {total} {noun}")
+        print("Ingress allows internet traffic. The app may still require sign-in.\n")
+        _print_findings(findings)
+        if report["findings_omitted"]:
+            print(f"Additional findings: {report['findings_omitted']}")
+        if any(not finding["intentional"] for finding in findings):
+            print(
+                "\nTo mark an exposure as intentional, use its ID from --json "
+                "with --intent-file."
+            )
+    elif listed is None:
+        print("Findings unavailable because service discovery failed.")
+    elif coverage["status"] == "complete" and listed == 0:
+        print("No Cloud Run services found.")
+    elif coverage["checked"]:
+        print(
+            "No matching public invocation settings found among the checked services."
+        )
+    else:
+        print("No services could be checked.")
+
+    if coverage["errors"]:
+        print("\nCoverage details")
     for error in coverage["errors"]:
         print(f"  Unchecked: {error['resource']}")
         print(
@@ -59,19 +125,6 @@ def _print_report(report):
             print(f"      {error['debug_command']}")
     if coverage["errors_omitted"]:
         print(f"Additional coverage errors: {coverage['errors_omitted']}")
-    if listed is None:
-        print("Findings unavailable because service discovery failed.")
-        return
-    print(f"Findings: {len(report['findings']) + report['findings_omitted']}")
-    for finding in report["findings"]:
-        evidence = finding["evidence"]
-        review = "intentional" if finding["intentional"] else "needs review"
-        print(f"  [{finding['severity']}, {review}] {finding['id']}")
-        print(f"    Ingress: {evidence['ingress']}. {evidence['invocation']}.")
-        if not finding["intentional"]:
-            print(f"    {finding['next_step']}")
-    if report["findings_omitted"]:
-        print(f"Additional findings: {report['findings_omitted']}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -86,7 +139,20 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, UnicodeError):
             parser.error("Could not read --intent-file as a UTF-8 text file.")
         intentional_ids = frozenset(line.strip() for line in lines if line.strip())
-    report = cloud_run.scan(args.project, intentional_ids)
+
+    def show_progress(message):
+        print(f"\r\033[2K{message}", end="", file=sys.stderr, flush=True)
+
+    interactive = not args.json and sys.stderr.isatty()
+    try:
+        report = cloud_run.scan(
+            args.project,
+            intentional_ids,
+            progress=show_progress if interactive else None,
+        )
+    finally:
+        if interactive:
+            print("\r\033[2K", end="", file=sys.stderr, flush=True)
     if args.json:
         print(json.dumps(report))
     else:

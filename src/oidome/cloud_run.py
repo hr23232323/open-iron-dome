@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 RULE = "gcp.cloud-run.unrestricted-invoker"
@@ -189,7 +190,12 @@ def _evidence(project, region, name, annotations):
     return None
 
 
-def scan(project, intentional_ids: frozenset[str] = frozenset()):
+def scan(
+    project,
+    intentional_ids: frozenset[str] = frozenset(),
+    *,
+    progress: Callable[[str], None] | None = None,
+):
     result = Scan(project)
     if project.isdecimal():
         result.error(
@@ -199,6 +205,8 @@ def scan(project, intentional_ids: frozenset[str] = frozenset()):
             "with --project YOUR_PROJECT_ID.",
         )
         return result.report()
+    if progress:
+        progress("Discovering Cloud Run services…")
     try:
         services, warned = _read(project, ["list"], SERVICE_FORMAT)
         if not isinstance(services, list):
@@ -210,7 +218,9 @@ def scan(project, intentional_ids: frozenset[str] = frozenset()):
     result.listed = len(services)
     if warned:
         result.error(project, "gcloud warned during discovery. Coverage is uncertain.")
-    for service in services:
+    for position, service in enumerate(services, start=1):
+        if progress:
+            progress(f"Checking Cloud Run service {position}/{result.listed}…")
         resource = project
         try:
             metadata = service.get("metadata") if isinstance(service, dict) else None
