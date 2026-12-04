@@ -13,10 +13,14 @@ LOCATION = "cloud.googleapis.com/location"
 INGRESS = "run.googleapis.com/ingress"
 INVOKER_DISABLED = "run.googleapis.com/invoker-iam-disabled"
 LAST_MODIFIER = "serving.knative.dev/lastModifier"
+URLS = "run.googleapis.com/urls"
+RUN_URL = re.compile(r"https://[a-z0-9.-]+\.run\.app/?")
+REASON_LIMIT = 200
 SERVICE_FORMAT = (
     f'json(metadata.name,metadata.labels."{LOCATION}",'
     f'metadata.annotations."{INGRESS}",metadata.annotations."{INVOKER_DISABLED}",'
-    f'metadata.annotations."{LAST_MODIFIER}",spec.template.spec.serviceAccountName,'
+    f'metadata.annotations."{LAST_MODIFIER}",metadata.annotations."{URLS}",'
+    "spec.template.spec.serviceAccountName,"
     "status.url,status.conditions[].type,status.conditions[].lastTransitionTime)"
 )
 REPORT_LIMIT = 100
@@ -238,15 +242,25 @@ def _service_context(service):
         if isinstance(conditions, list)
         else None
     )
-    url = read("status", "url")
+    # A service has more than one run.app address. Callers may use any of them.
+    try:
+        listed_urls = json.loads(read("metadata", "annotations", URLS) or "[]")
+    except (TypeError, ValueError):
+        listed_urls = []
+    if not isinstance(listed_urls, list):
+        listed_urls = []
+    urls = sorted(
+        {
+            url
+            for url in (read("status", "url"), *listed_urls)
+            if isinstance(url, str) and RUN_URL.fullmatch(url)
+        }
+    )
     account = read("spec", "template", "spec", "serviceAccountName")
     if not isinstance(account, str) or not account:
         account = None
     return {
-        "url": url
-        if isinstance(url, str)
-        and re.fullmatch(r"https://[a-z0-9.-]+\.run\.app/?", url)
-        else None,
+        "urls": urls,
         "last_ready_transition_at": ready_at,
         "last_modifier": read("metadata", "annotations", LAST_MODIFIER),
         "runtime_service_account": account,
@@ -375,9 +389,12 @@ def _collect(project, progress, services_requested=()):
     return result
 
 
-def _review(result, intentional_ids):
+def _review(result, intentional_ids, reasons=None):
     for finding in result.findings:
         finding["intentional"] = finding["id"] in intentional_ids
+        # The owner's recorded reason, so a later review can see why.
+        reason = (reasons or {}).get(finding["id"]) if finding["intentional"] else None
+        finding["intent_reason"] = reason[:REASON_LIMIT] if reason else None
     return {finding["id"] for finding in result.findings if finding["intentional"]}
 
 
@@ -398,6 +415,7 @@ def scan(
     *,
     progress: Callable[[str], None] | None = None,
     intent_lines: dict[int, str] | None = None,
+    intent_reasons: dict[str, str] | None = None,
     services=(),
 ):
     result = _collect(project, progress, services)
@@ -417,7 +435,7 @@ def scan(
             ):
                 continue
         lines[line] = key
-    matched = _review(result, intentional_ids.union(lines.values()))
+    matched = _review(result, intentional_ids.union(lines.values()), intent_reasons)
     report = result.report()
     if services:
         report["services_requested"] = sorted(set(services))
@@ -425,7 +443,7 @@ def scan(
     return report
 
 
-def scan_all(*, progress=None, intent_lines=None):
+def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
     discovery = Scan("visible projects")
     if progress:
         progress("Discovering visible Google Cloud projects…")
@@ -463,7 +481,7 @@ def scan_all(*, progress=None, intent_lines=None):
             progress(f"{prefix} · {message}")
 
         result = _collect(project, show_progress if progress else None)
-        matched.update(_review(result, expected))
+        matched.update(_review(result, expected, intent_reasons))
         reports.append(result.report())
         if not result.errors:
             discovery.checked += 1

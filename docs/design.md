@@ -37,7 +37,13 @@ The Cloud Run check uses the signed-in Google Cloud CLI to list services across 
 
 An app scan filters the service inventory and reads policies only for selected services. An unobserved requested service makes coverage incomplete. Only `--all-projects` runs `gcloud projects list` to discover visible active projects. Its JSON wraps the individual reports in `projects`; top-level coverage counts listed and fully checked projects. A failure in one project leaves other projects' results available.
 
-Each finding's JSON `context` includes the service URL, last modifier, latest Ready-condition transition time and the service account in the revision template. Missing values are null. The transition time is the timestamp gcloud uses in its “last deployed” column. A traffic split can still serve older revisions. The default Compute Engine account flag identifies the account by its email format. Its IAM roles require separate evidence.
+Each finding's JSON `context` includes every `run.app` address of the service in `urls`, the last modifier, latest Ready-condition transition time and the service account in the revision template. Missing values are null. The transition time is the timestamp gcloud uses in its “last deployed” column. A traffic split can still serve older revisions. The default Compute Engine account flag identifies the account by its email format. Its IAM roles require separate evidence.
+
+A service has two `run.app` addresses, and callers can use either. Reporting only one makes a service look unused when its callers use the other.
+
+An intentional finding carries the owner's recorded reason in `intent_reason`, cut to 200 characters. It is null when no reason was recorded.
+
+A project with the Cloud Run API off is a complete result with no services, because Google deletes Cloud Run resources when the API is disabled. The scanner accepts this only when gcloud's structured error names the Cloud Run API and the scanned project as the consumer. The report sets `coverage.api_enabled` to false.
 
 The report includes up to 100 findings and 100 coverage errors, with separate counts for omitted entries. A failed inventory read leaves the listed count unknown. A warning during discovery marks overall coverage incomplete even when gcloud returns services. The one warning ignored is gcloud's notice that it is impersonating a service account, because it appears on every command and says nothing about the read.
 

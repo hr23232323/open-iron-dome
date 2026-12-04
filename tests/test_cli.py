@@ -411,6 +411,13 @@ def test_service_context_uses_only_inventory(monkeypatch, capsys, account, defau
             }
         }
     }
+    app["metadata"]["annotations"][cloud_run.URLS] = json.dumps(
+        [
+            "https://worker-123456789012.us-central1.run.app",
+            "https://worker-example.run.app",
+            "https://not-a-run-address.example.test",
+        ]
+    )
     app["status"] = {
         "url": "https://worker-example.run.app",
         "conditions": [
@@ -425,7 +432,10 @@ def test_service_context_uses_only_inventory(monkeypatch, capsys, account, defau
     assert len(commands) == 1
     context = json.loads(out)["findings"][0]["context"]
     assert context == {
-        "url": app["status"]["url"],
+        "urls": [
+            "https://worker-123456789012.us-central1.run.app",
+            "https://worker-example.run.app",
+        ],
         "last_modifier": "build@example.test",
         "last_ready_transition_at": "2024-11-29T10:00:00Z",
         "runtime_service_account": account,
@@ -449,6 +459,7 @@ def test_default_intent_file_handles_reasons_and_unmatched_entries(
     assert main([*SCAN, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["findings"][0]["intentional"]
+    assert report["findings"][0]["intent_reason"] == "public shop"
     assert report["intent_review"] == {"unmatched_lines": [4], "lines_omitted": 0}
     assert main(SCAN) == 1
     out = capsys.readouterr().out

@@ -214,10 +214,14 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, UnicodeError):
         parser.error("Could not read the intent file as UTF-8 text.")
     intent_lines = {}
+    intent_reasons = {}
     for number, line in enumerate(lines, start=1):
-        finding_id = line.partition("#")[0].strip()
+        finding_id, _, reason = line.partition("#")
+        finding_id = finding_id.strip()
         if finding_id:
             intent_lines[number] = finding_id
+            if reason.strip():
+                intent_reasons[finding_id] = reason.strip()
 
     def show_progress(message):
         print(f"\r\033[2K{message}", end="", file=sys.stderr, flush=True)
@@ -228,13 +232,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         progress = show_progress if interactive else None
         if args.all_projects:
-            report = cloud_run.scan_all(progress=progress, intent_lines=intent_lines)
+            report = cloud_run.scan_all(
+                progress=progress,
+                intent_lines=intent_lines,
+                intent_reasons=intent_reasons,
+            )
         else:
             report = cloud_run.scan(
                 args.project,
                 services=args.service,
                 progress=progress,
                 intent_lines=intent_lines,
+                intent_reasons=intent_reasons,
             )
     finally:
         if interactive:
