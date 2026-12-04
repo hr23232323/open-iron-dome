@@ -25,7 +25,12 @@ uv run ruff format       # format
 uv run oidome --version  # run the CLI from this checkout
 ```
 
-Code lives in `src/oidome/`, tests in `tests/`.
+Code lives in `src/oidome/`, tests in `tests/`:
+
+- `gcloud.py` runs read-only gcloud commands. Every cloud read goes through it.
+- `cloud_run.py` and `iam.py` hold the checks, one area each.
+- `scanner.py` runs the checks for a project or all projects and applies recorded decisions.
+- `cli.py` parses arguments and prints the report.
 
 ## How to work
 
