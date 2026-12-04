@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from oidome import __version__, cloud_run, iam, scanner
+from oidome import __version__, cloud_run, gcloud, iam, scanner
 from oidome.cli import main
 
 
@@ -1022,3 +1022,23 @@ def test_key_decisions_are_remembered_with_their_reason(monkeypatch, tmp_path, c
     assert main([*SCAN, "--json"]) == 0
     finding = json.loads(capsys.readouterr().out)["findings"][0]
     assert finding["intentional"] and finding["intent_reason"] == "used by CI"
+
+
+def test_only_listed_read_only_commands_can_run(monkeypatch):
+    def run(*args, **kwargs):
+        raise AssertionError("gcloud was started for a command that is not allowed")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    for command in (
+        ["run", "services", "delete", "web"],
+        ["run", "services", "add-iam-policy-binding", "web"],
+        ["projects", "set-iam-policy", "example-project"],
+        ["iam", "service-accounts", "keys", "create", "key.json"],
+        ["iam", "service-accounts", "delete", "x"],
+        ["storage", "buckets", "list"],
+        [],
+    ):
+        with pytest.raises(ValueError):
+            gcloud.read(command, "json")
+    # Every allowed command is a list or a policy read.
+    assert {command[-1] for command in gcloud.ALLOWED} == {"list", "get-iam-policy"}

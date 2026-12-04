@@ -83,7 +83,23 @@ def _gcloud_diagnostic(stderr, returncode):
     return f"gcloud exited with code {returncode}. Inspect the full error locally."
 
 
+# The only commands OIDome may run. Each one reads, and none can change a
+# resource. Adding a command here is a security decision.
+ALLOWED = frozenset(
+    {
+        ("projects", "list"),
+        ("projects", "get-iam-policy"),
+        ("run", "services", "list"),
+        ("run", "services", "get-iam-policy"),
+        ("iam", "service-accounts", "list"),
+        ("iam", "service-accounts", "keys", "list"),
+    }
+)
+
+
 def read(args, output_format):
+    if not any(tuple(args[: len(command)]) == command for command in ALLOWED):
+        raise ValueError("Not an allowed read-only gcloud command.")
     # Keep credentials inside gcloud. Never relay its raw output or errors.
     env = {
         **os.environ,
