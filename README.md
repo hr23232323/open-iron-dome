@@ -20,6 +20,8 @@ The first check looks for Cloud Run services with unrestricted ingress and eithe
 
 Add `--json` for findings and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
 
+To remember an intentional exposure, copy its full finding ID into a local text file, one ID per line. Pass `--intent-file ./intentional.txt` on later scans. Findings that need review appear first. Remove an ID to put it back up for review.
+
 ## Roadmap
 
 OIDome is pre-alpha. This table shows what works today and what doesn't yet.
@@ -33,7 +35,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | **Google Cloud** | | | | |
 | Exposure: Cloud Run unrestricted ingress and public Invoker settings | | | ✅ | |
 | Exposure: public Storage buckets | | ○ | | |
-| Remember which public resources you intended to expose | | ○ | | |
+| Remember intentional exposures by finding ID | | | ✅ | |
 | Access: service accounts with keys or broad roles | ○ | | | |
 | Changes: recent keys, role grants and public access | ○ | | | |
 | **Agents** | | | | |

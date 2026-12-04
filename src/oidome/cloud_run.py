@@ -78,7 +78,9 @@ class Scan:
     errors: list = field(default_factory=list)
 
     def report(self):
-        findings = sorted(self.findings, key=lambda item: item["id"])
+        findings = sorted(
+            self.findings, key=lambda item: (item["intentional"], item["id"])
+        )
         return {
             "schema_version": 1,
             "project": self.project,
@@ -146,7 +148,7 @@ def _evidence(project, region, name, annotations):
     return None
 
 
-def scan(project):
+def scan(project, intentional_ids: frozenset[str] = frozenset()):
     result = Scan(project)
     try:
         services, warned = _read(project, ["list"], SERVICE_FORMAT)
@@ -173,9 +175,11 @@ def scan(project):
             continue
         result.checked += 1
         if evidence:
+            finding_id = f"{RULE}:{resource}"
             result.findings.append(
                 {
-                    "id": f"{RULE}:{resource}",
+                    "id": finding_id,
+                    "intentional": finding_id in intentional_ids,
                     "provider": "gcp",
                     "resource": resource,
                     "severity": "info",

@@ -1,6 +1,7 @@
 import argparse
 import json
 import re
+from pathlib import Path
 
 from oidome import __version__, cloud_run
 
@@ -15,6 +16,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     scan = commands.add_parser("scan", help="Check Google Cloud Run exposure settings.")
     scan.add_argument("--project", required=True, help="Google Cloud project ID.")
+    scan.add_argument(
+        "--intent-file",
+        type=Path,
+        help="Local file with one intentionally public finding ID per line.",
+    )
     scan.add_argument(
         "--json", action="store_true", help="Print the scan report as JSON."
     )
@@ -39,9 +45,11 @@ def _print_report(report):
     print(f"Findings: {len(report['findings']) + report['findings_omitted']}")
     for finding in report["findings"]:
         evidence = finding["evidence"]
-        print(f"  [{finding['severity']}] {finding['id']}")
+        review = "intentional" if finding["intentional"] else "needs review"
+        print(f"  [{finding['severity']}, {review}] {finding['id']}")
         print(f"    Ingress: {evidence['ingress']}. {evidence['invocation']}.")
-        print(f"    {finding['next_step']}")
+        if not finding["intentional"]:
+            print(f"    {finding['next_step']}")
     if report["findings_omitted"]:
         print(f"Additional findings: {report['findings_omitted']}")
 
@@ -51,7 +59,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
         parser.error("Expected a Google Cloud project ID or number.")
-    report = cloud_run.scan(args.project)
+    intentional_ids = frozenset()
+    if args.intent_file is not None:
+        try:
+            lines = args.intent_file.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            parser.error("Could not read --intent-file as a UTF-8 text file.")
+        intentional_ids = frozenset(line.strip() for line in lines if line.strip())
+    report = cloud_run.scan(args.project, intentional_ids)
     if args.json:
         print(json.dumps(report))
     else:

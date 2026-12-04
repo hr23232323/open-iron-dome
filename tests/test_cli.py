@@ -130,3 +130,47 @@ def test_malformed_resource_is_never_used_as_an_argument(monkeypatch, capsys):
     assert main(SCAN) == 1
     assert len(commands) == 1
     assert "--account" not in capsys.readouterr().out
+
+
+def test_second_scan_remembers_only_exact_finding_ids(monkeypatch, tmp_path, capsys):
+    storefront = service("storefront", **{"invoker-iam-disabled": "true"})
+    worker = service("worker", **{"invoker-iam-disabled": "true"})
+    stub_gcloud(monkeypatch, (0, [storefront], b""), (0, [storefront, worker], b""))
+    assert main([*SCAN, "--json"]) == 0
+    original = json.loads(capsys.readouterr().out)["findings"][0]
+    assert original["intentional"] is False
+    intent = tmp_path / "intentional.txt"
+    intent.write_text(original["id"] + "\n*\n", encoding="utf-8")
+
+    assert main([*SCAN, "--json", "--intent-file", str(intent)]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert findings[0]["resource"].endswith("/worker")
+    assert findings[0]["intentional"] is False
+    assert findings[1] == dict(original, intentional=True)
+
+
+def test_report_limit_prioritizes_findings_needing_review(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(cloud_run, "REPORT_LIMIT", 1)
+    services = [
+        service(name, **{"invoker-iam-disabled": "true"}) for name in ("aaa", "zzz")
+    ]
+    stub_gcloud(monkeypatch, (0, services, b""))
+    intent = tmp_path / "intentional.txt"
+    intent.write_text(
+        f"{cloud_run.RULE}:projects/example-project/locations/us-central1/services/aaa\n",
+        encoding="utf-8",
+    )
+    assert main([*SCAN, "--intent-file", str(intent)]) == 0
+    out = capsys.readouterr().out
+    assert "needs review" in out and "/services/zzz" in out
+    assert "Additional findings: 1" in out
+
+
+def test_unreadable_intent_file_stops_before_discovery(monkeypatch, tmp_path):
+    commands = stub_gcloud(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        main([*SCAN, "--intent-file", str(tmp_path / "missing")])
+    assert exc.value.code == 2
+    assert not commands
