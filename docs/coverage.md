@@ -129,11 +129,13 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 ### Request and application logs
 
-A dense 1.95 MB synthetic export containing 50,000 short rows used 16 MiB of peak Python allocations on CPython 3.13. The decoder built every row before applying the 2,000-row review limit. The offline benchmark should preserve the first confirmed burst, reject malformed trailing JSON, and keep peak allocations below 8 MiB on this fixture.
+The CLI validates every array entry and retains at most the 2,000 rows it can check. For a 1.95 MB synthetic export of 50,000 short rows, peak Python allocations fell from 16.07 MiB to 4.35 MiB on CPython 3.13. Decoding 50,000 compact rows took 22 ms locally, up from 6 ms, with allocation tracing disabled. The factory also checks the exact row limit and rejects a malformed suffix beyond that limit. [Reproduce the benchmark](../benchmarks/request-log-memory/brief.md)
 
 `oidome logs` checks up to two local exports together for eight distinct 404 paths from one reported client address within 60 seconds on one service. Synthetic tests cover query variants, interleaved clients, reversed exports and nanosecond window boundaries. Live accuracy and useful thresholds still need validation on an owner-selected service. Google documents that Private Google Access can report a shared `0.0.0.0`. [Cloud Run private networking](https://docs.cloud.google.com/run/docs/securing/private-networking)
 
 CrowdSec uses distinct paths grouped by source and destination for a similar signal. Broken asset bundles, link checkers and shared egress can also trigger it. OIDome counts source addresses once per invocation and retains no per-client history between runs. [CrowdSec probing scenario](https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/http-probing.yaml) · [VictoriaLogs on high-cardinality fields](https://docs.victoriametrics.com/victorialogs/keyconcepts/)
+
+A scheduled agent currently receives the same zero usable 404s for two different exports: one filled with successful requests for its service, and one filled with another service’s requests. The next mock benchmark should distinguish both from an empty export and preserve attribution when a scoped request has unusable evidence.
 
 Synthetic fixtures compare adjacent and overlapping exports with a single combined export. Coverage applies only to supplied rows. Arrival gaps, rows dropped before export, and ingestion lag require outside evidence. A separate follow-up needs a fixture for an app that explicitly emits structured authentication outcomes. A missing event field should give unknown coverage. Request logs and container logs have different producers. [Cloud Run logging](https://docs.cloud.google.com/run/docs/logging)
 

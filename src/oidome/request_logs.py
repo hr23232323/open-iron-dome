@@ -18,6 +18,7 @@ DISTINCT_PATHS = 8
 WINDOW_SECONDS = 60
 NANOSECONDS = 10**9
 REQUEST_LOG = "run.googleapis.com%2Frequests"
+JSON_SPACE = re.compile(r"[ \t\r\n]*")
 
 
 def _instant(value):
@@ -110,6 +111,32 @@ def _read(path, remaining_bytes):
         return stream.read(remaining_bytes + 1)
 
 
+def _export_rows(raw, limit):
+    """Validate the entire array while retaining at most the requested prefix."""
+    text = raw.decode("utf-8")
+    pos = JSON_SPACE.match(text).end()
+    if text[pos : pos + 1] != "[":
+        raise ValueError
+    pos = JSON_SPACE.match(text, pos + 1).end()
+    rows = []
+    limited = False
+    decoder = json.JSONDecoder()
+    if text[pos : pos + 1] != "]":
+        while True:
+            row, end = decoder.raw_decode(text, pos)
+            if len(rows) < limit:
+                rows.append(row)
+            else:
+                limited = True
+            pos = JSON_SPACE.match(text, end).end()
+            if text[pos : pos + 1] != ",":
+                break
+            pos = JSON_SPACE.match(text, pos + 1).end()
+    if text[pos : pos + 1] != "]" or JSON_SPACE.match(text, pos + 1).end() != len(text):
+        raise ValueError
+    return rows, limited
+
+
 def analyze(path, project, region, service, *, second_path=None):
     report = {
         "schema_version": 1,
@@ -135,15 +162,14 @@ def analyze(path, project, region, service, *, second_path=None):
     remaining_bytes = MAX_BYTES
     paths = (path,) if second_path is None else (path, second_path)
     for export in paths:
+        remaining_rows = MAX_ROWS - coverage["rows_checked"]
         try:
             raw = _read(export, remaining_bytes)
             if len(raw) > remaining_bytes:
                 errors.append("export_byte_limit")
                 break
             remaining_bytes -= len(raw)
-            rows = json.loads(raw.decode("utf-8"))
-            if not isinstance(rows, list):
-                raise ValueError
+            rows, limited = _export_rows(raw, remaining_rows)
         except OSError:
             errors.append("unreadable_export")
             continue
@@ -151,10 +177,9 @@ def analyze(path, project, region, service, *, second_path=None):
             errors.append("invalid_export")
             continue
 
-        remaining_rows = MAX_ROWS - coverage["rows_checked"]
-        if len(rows) > remaining_rows and "export_row_limit" not in errors:
+        if limited and "export_row_limit" not in errors:
             errors.append("export_row_limit")
-        for row in rows[:remaining_rows]:
+        for row in rows:
             coverage["rows_checked"] += 1
             try:
                 event = _event(row, project, region, service)

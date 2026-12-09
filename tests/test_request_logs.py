@@ -195,3 +195,37 @@ def test_agent_filter_scopes_the_provider_read():
         result = subprocess.run(invalid, capture_output=True, text=True)
         assert result.returncode == 2
         assert not result.stdout
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"",
+        b"{}",
+        b"[,1]",
+        b"[1,]",
+        b"[1,,2]",
+        b"[1 2]",
+        b"[] []",
+        b"[1] trailing",
+        b"[1,{}",
+        b"[[]}",
+        b"\x0b[1]",
+        b"[1]\x0c",
+    ],
+)
+def test_invalid_array_contributes_no_prefix(document):
+    with pytest.raises(ValueError):
+        request_logs._export_rows(document, 1)
+
+
+@pytest.mark.parametrize("limit", [0, 1, 2, 6, 7])
+def test_bounded_array_matches_standard_decoder(limit):
+    # The comma, brackets and quote in the first string belong to the value.
+    values = ['a],b"[', {"x": [[], {}, None]}, True, False, None, 2.5]
+    document = (" \n" + json.dumps(values, indent=2) + "\r\t").encode()
+    assert request_logs._export_rows(document, limit) == (
+        values[:limit],
+        len(values) > limit,
+    )
+    assert request_logs._export_rows(b" \n[ \t]\r", limit) == ([], False)

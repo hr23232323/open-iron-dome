@@ -1433,3 +1433,35 @@ def test_request_log_cli_shares_input_limits(tmp_path, limit):
 @pytest.mark.parametrize("paths", [("-", "local"), ("local", "-"), ("a", "b", "c")])
 def test_request_log_cli_rejects_unsupported_inputs(paths):
     assert run_request_log_cli(*paths).returncode == 2
+
+
+def test_log_syntax_error_beyond_row_limit_does_not_confirm_burst(tmp_path):
+    from test_request_logs import row
+
+    path = tmp_path / "dense.json"
+    prefix = json.dumps([row(i) for i in range(8)])[:-1]
+    path.write_text(
+        prefix + ',{"logName":"projects/demo-shop/logs/other"}' * 2500 + ",]"
+    )
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "oidome",
+            "logs",
+            str(path),
+            "--project",
+            "demo-shop",
+            "--service",
+            "us-central1/web",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert run.returncode == 1
+    report = json.loads(run.stdout)
+    assert report["coverage"]["errors"] == ["invalid_export"]
+    assert report["coverage"]["rows_checked"] == 0
+    assert report["matching_sources"] == 0
