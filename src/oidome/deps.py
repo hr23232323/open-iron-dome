@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 # Folders that hold installed or generated code, not the project's own lockfiles.
@@ -22,6 +23,14 @@ PINNED = re.compile(
     r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([A-Za-z0-9.+!_-]+)"
     r"\s*(?:;.*)?"
 )
+INCLUDE = re.compile(r"(?:-r|--requirement)(?:\s*=\s*|\s*)(\S+)")
+# What is said about entries that were seen and not checked.
+NOT_CHECKED = {
+    "invalid": "{} entries have a name or version that could not be read.",
+    "unpinned": "{} requirements are not pinned to an exact version, "
+    "so they were not checked.",
+    "included": "{} lines include another file, which was not read.",
+}
 # Lockfiles OIDome recognizes but cannot read yet. Naming them keeps coverage honest.
 UNSUPPORTED = frozenset(
     {
@@ -76,7 +85,8 @@ def _npm(data):
         if isinstance(resolved, str) and not resolved.startswith(("http:", "https:")):
             yield None  # from git or a local path, so no registry version to match
             continue
-        top_level = key == f"node_modules/{folder}"
+        # The root's own node_modules, or a workspace member's.
+        top_level = key.count("node_modules/") == 1
         yield (
             name,
             entry.get("version"),
@@ -148,8 +158,14 @@ def _requirements(text):
         line = line.split(" #")[0].split("--hash")[0].strip()
         if not line or line.startswith("#"):
             continue
+        include = INCLUDE.fullmatch(line)
+        if include:
+            # A file named requirements*.txt is read on its own. Others are not.
+            if not _is_requirements(include.group(1).rsplit("/", 1)[-1]):
+                yield "included"
+            continue
         if line.startswith("-") and not line.startswith(("-e", "--editable")):
-            continue  # an option such as --index-url or -r other.txt
+            continue  # an option such as --index-url
         match = PINNED.fullmatch(line)
         if match:
             yield match.group(1), match.group(2), True, None
@@ -157,42 +173,133 @@ def _requirements(text):
             yield "unpinned"
 
 
-def _read(path, name):
-    if path.stat().st_size > SIZE_LIMIT:
-        raise Unreadable("The file is too large to read.")
+def _text(path):
+    """Read a file as text, refusing anything that is not a plain file.
+
+    A repository can hold a link to a file elsewhere, or a pipe that never ends.
+    """
     try:
-        if name == "package-lock.json":
-            return "npm", _npm(json.loads(path.read_text(encoding="utf-8")))
-        if name in ("uv.lock", "poetry.lock"):
-            with path.open("rb") as handle:
-                data = tomllib.load(handle)
-            return "PyPI", (_uv if name == "uv.lock" else _poetry)(data)
-        return "PyPI", _requirements(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
+        if path.is_symlink() or not path.is_file():
+            raise Unreadable("This is not a regular file, so it was not read.")
+        if path.stat().st_size > SIZE_LIMIT:
+            raise Unreadable("The file is too large to read.")
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
         raise Unreadable("The file could not be parsed.") from exc
+
+
+def _data(path):
+    """Parse a JSON file, or a TOML file under any other name."""
+    text = _text(path)
+    try:
+        data = json.loads(text) if path.suffix == ".json" else tomllib.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise Unreadable("The file could not be parsed.") from exc
+    if not isinstance(data, dict):
+        raise Unreadable("The file could not be parsed.")
+    return data
+
+
+def _read(path, name):
+    if name == "package-lock.json":
+        return "npm", _npm(_data(path))
+    if name in ("uv.lock", "poetry.lock"):
+        return "PyPI", (_uv if name == "uv.lock" else _poetry)(_data(path))
+    return "PyPI", _requirements(_text(path))
 
 
 def _is_requirements(name):
     return name.startswith("requirements") and name.endswith(".txt")
 
 
+def _tool(data, name):
+    """Return the [tool.NAME] table of a pyproject.toml, or an empty one."""
+    tool = data.get("tool")
+    table = tool.get(name) if isinstance(tool, dict) else None
+    return table if isinstance(table, dict) else {}
+
+
 def _declares_dependencies(path, name):
     """Say whether a manifest asks for any dependency, or None if it is unreadable."""
     try:
-        if name == "package.json":
-            data = json.loads(path.read_text(encoding="utf-8"))
-            groups = ("dependencies", "devDependencies", "optionalDependencies")
-            return isinstance(data, dict) and any(data.get(key) for key in groups)
-        with path.open("rb") as handle:
-            data = tomllib.load(handle)
-        project = data.get("project", {})
-        poetry = data.get("tool", {}).get("poetry", {})
-        return bool(
-            (isinstance(project, dict) and project.get("dependencies"))
-            or (isinstance(poetry, dict) and poetry.get("dependencies"))
-        )
-    except (OSError, UnicodeError, ValueError):
+        data = _data(path)
+    except Unreadable:
         return None
+    if name == "package.json":
+        groups = ("dependencies", "devDependencies", "optionalDependencies")
+        return any(data.get(key) for key in groups)
+    project = data.get("project")
+    return bool(
+        (isinstance(project, dict) and project.get("dependencies"))
+        or _tool(data, "poetry").get("dependencies")
+    )
+
+
+def _lists_members(folder, kind):
+    """Say whether this folder's manifest shares its lockfile with folders below."""
+    try:
+        if kind == "node":
+            if (folder / "pnpm-workspace.yaml").exists():
+                return True
+            return bool(_data(folder / "package.json").get("workspaces"))
+        return "workspace" in _tool(_data(folder / "pyproject.toml"), "uv")
+    except Unreadable:
+        return False
+
+
+def _add_lockfile(path, name, relative, packages):
+    """Add one lockfile's packages. Return (what was read, what was not checked)."""
+    ecosystem, entries = _read(path, name)
+    pattern = NPM_NAME if ecosystem == "npm" else PYPI_NAME
+    counts = Counter()
+    for entry in entries:
+        if entry is None:
+            counts["not_from_a_registry"] += 1
+            continue
+        if isinstance(entry, str):
+            counts[entry] += 1
+            continue
+        package, version, direct, dev = entry
+        if (
+            not isinstance(package, str)
+            or not isinstance(version, str)
+            or not pattern.fullmatch(package)
+            or not VERSION.fullmatch(version)
+            or len(package) > 214
+        ):
+            counts["invalid"] += 1
+            continue
+        if ecosystem == "PyPI":
+            package = pypi_name(package)
+        counts["packages"] += 1
+        seen = packages.setdefault(
+            (relative, ecosystem, package, version),
+            {
+                "ecosystem": ecosystem,
+                "name": package,
+                "version": version,
+                "lockfile": relative,
+                "direct": direct,
+                "dev": dev,
+            },
+        )
+        # The same version can be installed in several places.
+        if direct:
+            seen["direct"] = True
+        if dev is False:
+            seen["dev"] = False
+    lockfile = {
+        "path": relative,
+        "ecosystem": ecosystem,
+        "packages": counts["packages"],
+        "not_from_a_registry": counts["not_from_a_registry"],
+    }
+    errors = [
+        {"resource": relative, "reason": reason.format(counts[kind])}
+        for kind, reason in NOT_CHECKED.items()
+        if counts[kind]
+    ]
+    return lockfile, errors
 
 
 def collect(root):
@@ -204,9 +311,14 @@ def collect(root):
     """
     root = Path(root)
     packages, lockfiles, errors = {}, [], []
-    locked_dirs = {"node": set(), "python": set()}
-    manifests = []
-    for folder, subfolders, files in os.walk(root):
+    locked = {"node": set(), "python": set()}
+    manifests, unreadable = [], []
+
+    def clean(path):
+        # The path goes into finding IDs and onto the terminal.
+        return UNSAFE_PATH.sub("?", path.relative_to(root).as_posix())
+
+    for folder, subfolders, files in os.walk(root, onerror=unreadable.append):
         # Hidden folders hold tooling, such as editor settings and git worktrees.
         subfolders[:] = sorted(
             name
@@ -215,102 +327,44 @@ def collect(root):
         )
         here = Path(folder)
         for name in sorted(files):
-            # The path goes into finding IDs and onto the terminal.
-            relative = UNSAFE_PATH.sub("?", (here / name).relative_to(root).as_posix())
+            relative = clean(here / name)
             if name in NODE_LOCKS:
-                locked_dirs["node"].add(here)
+                locked["node"].add(here)
             if name in PYTHON_LOCKS or _is_requirements(name):
-                locked_dirs["python"].add(here)
+                locked["python"].add(here)
             if name in ("package.json", "pyproject.toml"):
                 manifests.append((here, name, relative))
             if name in UNSUPPORTED:
-                errors.append(
-                    {
-                        "resource": relative,
-                        "reason": "This lockfile format is not supported yet.",
-                    }
-                )
+                reason = "This lockfile format is not supported yet."
+                errors.append({"resource": relative, "reason": reason})
                 continue
             supported = ("package-lock.json", "uv.lock", "poetry.lock")
             if name not in supported and not _is_requirements(name):
                 continue
             if len(lockfiles) >= LOCKFILE_LIMIT:
-                errors.append(
-                    {"resource": relative, "reason": "Too many lockfiles to read."}
-                )
+                reason = "Too many lockfiles to read."
+                errors.append({"resource": relative, "reason": reason})
                 continue
             try:
-                ecosystem, entries = _read(here / name, name)
-                read, skipped, unpinned, invalid = 0, 0, 0, 0
-                for entry in entries:
-                    if entry is None:
-                        skipped += 1
-                        continue
-                    if entry == "unpinned":
-                        unpinned += 1
-                        continue
-                    package, version, direct, dev = entry
-                    pattern = NPM_NAME if ecosystem == "npm" else PYPI_NAME
-                    if (
-                        not isinstance(package, str)
-                        or not isinstance(version, str)
-                        or not pattern.fullmatch(package)
-                        or not VERSION.fullmatch(version)
-                        or len(package) > 214
-                    ):
-                        invalid += 1
-                        continue
-                    if ecosystem == "PyPI":
-                        package = pypi_name(package)
-                    read += 1
-                    key = (relative, ecosystem, package, version)
-                    seen = packages.setdefault(
-                        key,
-                        {
-                            "ecosystem": ecosystem,
-                            "name": package,
-                            "version": version,
-                            "lockfile": relative,
-                            "direct": direct,
-                            "dev": dev,
-                        },
-                    )
-                    # The same version can be installed in several places.
-                    if direct:
-                        seen["direct"] = True
-                    if dev is False:
-                        seen["dev"] = False
+                lockfile, not_checked = _add_lockfile(
+                    here / name, name, relative, packages
+                )
             except Unreadable as exc:
                 errors.append({"resource": relative, "reason": str(exc)})
                 continue
-            lockfiles.append(
-                {
-                    "path": relative,
-                    "ecosystem": ecosystem,
-                    "packages": read,
-                    "not_from_a_registry": skipped,
-                }
-            )
-            if invalid:
-                errors.append(
-                    {
-                        "resource": relative,
-                        "reason": f"{invalid} entries have a name or version that "
-                        "could not be read.",
-                    }
-                )
-            if unpinned:
-                errors.append(
-                    {
-                        "resource": relative,
-                        "reason": f"{unpinned} requirements are not pinned to an "
-                        "exact version, so they were not checked.",
-                    }
-                )
+            lockfiles.append(lockfile)
+            errors.extend(not_checked)
+    for error in unreadable:
+        reason = "This folder could not be read."
+        errors.append({"resource": clean(Path(error.filename)), "reason": reason})
     for here, name, relative in manifests:
         kind = "node" if name == "package.json" else "python"
-        # A workspace member is covered by the lockfile of a folder above it.
-        covered = any(folder in locked_dirs[kind] for folder in (here, *here.parents))
+        # A lockfile covers its own folder, and folders below it only when its
+        # manifest lists them as members.
+        covered = here in locked[kind] or any(
+            above in locked[kind] and _lists_members(above, kind)
+            for above in here.parents
+        )
         if not covered and _declares_dependencies(here / name, name) is not False:
             errors.append(
                 {

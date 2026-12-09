@@ -1,6 +1,7 @@
 """Dependency checks, run through the CLI against made-up repositories."""
 
 import json
+import os
 import re
 import shutil
 import zipfile
@@ -246,6 +247,11 @@ def test_recorded_decisions_apply_and_cloud_decisions_are_left_alone(
         ("old/package-lock.json", '{"lockfileVersion": 1}', "lockfileVersion 2 and 3"),
         ("bad/package-lock.json", "{not json", "could not be parsed"),
         ("bad/uv.lock", "[[package", "could not be parsed"),
+        ("deep/package-lock.json", "[" * 100_000, "could not be parsed"),
+        ("requirements.txt", "-r base.txt\nurlkit==2.0.0\n", "1 lines include"),
+        # The lockfile above belongs to another project, not to this one.
+        ("svc/pyproject.toml", '[project]\ndependencies = ["x"]', "No lockfile"),
+        ("svc/package.json", '{"dependencies": {"x": "^1"}}', "No lockfile"),
     ],
 )
 def test_what_could_not_be_checked_is_reported(
@@ -261,6 +267,58 @@ def test_what_could_not_be_checked_is_reported(
     assert error["resource"] == path and reason in error["reason"]
     # What could be read is still reported.
     assert any("demo-web" in finding["id"] for finding in report["findings"])
+
+
+def test_links_pipes_and_closed_folders_are_named_and_not_read(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    repo = copy_repo("api", tmp_path)
+    outside = tmp_path / "outside-lock.json"
+    outside.write_text('{"lockfileVersion": 3, "packages": {}}')
+    for name in ("gone", "link", "pipe", "closed"):
+        (repo / name).mkdir()
+    (repo / "gone/package-lock.json").symlink_to(tmp_path / "nothing-here")
+    (repo / "link/package-lock.json").symlink_to(outside)
+    os.mkfifo(repo / "pipe/requirements.txt")
+    (repo / "closed/requirements.txt").write_text("urlkit==1.6\n")
+    (repo / "closed").chmod(0)
+    try:
+        report = scan(repo, capsys, expect=1)
+    finally:
+        (repo / "closed").chmod(0o700)
+    reasons = {e["resource"]: e["reason"] for e in report["coverage"]["errors"]}
+    not_regular = "This is not a regular file, so it was not read."
+    assert reasons == {
+        "closed": "This folder could not be read.",
+        "gone/package-lock.json": not_regular,
+        "link/package-lock.json": not_regular,
+        "pipe/requirements.txt": not_regular,
+    }
+    assert [item["path"] for item in report["coverage"]["lockfiles"]] == ["uv.lock"]
+
+
+def test_a_workspace_members_own_dependency_counts_as_asked_for(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    repo = tmp_path / "mono"
+    repo.mkdir()
+    lock = {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"workspaces": ["packages/a"]},
+            "packages/a": {"dependencies": {"left-padder": "1.0.4"}},
+            "packages/a/node_modules/left-padder": {"version": "1.0.4"},
+            "node_modules/x/node_modules/left-padder": {"version": "1.1.0"},
+        },
+    }
+    (repo / "package-lock.json").write_text(json.dumps(lock))
+    report = scan(repo, capsys)
+    direct = {
+        f["evidence"]["version"]: f["evidence"]["direct"] for f in report["findings"]
+    }
+    assert direct == {"1.0.4": True, "1.1.0": False}
 
 
 def test_other_python_lockfiles_and_workspace_members(tmp_path, monkeypatch, capsys):
@@ -311,11 +369,24 @@ def test_advisory_data_problems_make_coverage_incomplete(tmp_path, monkeypatch, 
 
     data = Path(shutil.copytree(ADVISORIES, tmp_path / "advisories"))
     (data / "broken.json").write_text("{")
+    # A record too large to read, and one whose ID cannot be reported safely.
+    affected = [
+        {"package": {"ecosystem": "PyPI", "name": "tinyorm"}, "versions": ["2"]}
+    ]
+    huge = {
+        "id": "GHSA-aaaa-bbbb-0099",
+        "affected": affected,
+        "details": "x" * 6_000_000,
+    }
+    (data / "huge.json").write_text(json.dumps(huge))
+    (data / "odd.json").write_text(
+        json.dumps({"id": "GHSA bad id", "affected": affected})
+    )
     advisory(data, "GHSA-aaaa-bbbb-0077", "PyPI", "tinyorm", [{"introduced": "banana"}])
     report = scan(repo, capsys, data, expect=1)
     reasons = {e["resource"]: e["reason"] for e in report["coverage"]["errors"]}
     assert reasons == {
-        "advisory data": "1 records could not be parsed.",
+        "advisory data": "3 records could not be parsed.",
         "GHSA-aaaa-bbbb-0077": "This advisory's version range could not be evaluated.",
     }
     assert len(report["findings"]) == 2
@@ -353,6 +424,54 @@ def test_hostile_text_never_reaches_the_report(tmp_path, monkeypatch, capsys):
     finding = next(f for f in report["findings"] if "GHSA-aaaa-bbbb-0088" in f["id"])
     assert finding["evidence"]["advisories"] == ["GHSA-aaaa-bbbb-0088"]
     assert len(finding["evidence"]["summary"]) == 200
+
+
+def test_an_advisory_with_unusable_version_text_is_named_and_not_trusted(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    repo = copy_repo("web-shop", tmp_path)
+    data = Path(shutil.copytree(ADVISORIES, tmp_path / "advisories"))
+    start = {"introduced": "0"}
+    advisory(
+        data,
+        "GHSA-aaaa-bbbb-0101",
+        "npm",
+        "left-padder",
+        [start, {"fixed": "9" * 5000}],
+    )
+    advisory(
+        data, "GHSA-aaaa-bbbb-0102", "npm", "left-padder", [start, {"fixed": "9.0.0\r"}]
+    )
+    report = scan(repo, capsys, data, expect=1)
+    assert "\\r" not in json.dumps(report)
+    assert {error["resource"] for error in report["coverage"]["errors"]} == {
+        "GHSA-aaaa-bbbb-0101",
+        "GHSA-aaaa-bbbb-0102",
+    }
+    assert ids(report) == WEB_SHOP
+
+
+def test_the_fix_comes_from_the_release_line_that_is_installed(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    repo = copy_repo("web-shop", tmp_path)
+    data = tmp_path / "advisories"
+    data.mkdir()
+    ranges = [
+        {"type": "SEMVER", "events": [{"introduced": "1.0"}, {"fixed": "1.0.9"}]},
+        {"type": "SEMVER", "events": [{"introduced": "3.0.0"}, {"fixed": "3.2.0"}]},
+    ]
+    package = {"ecosystem": "npm", "name": "left-padder"}
+    record = {
+        "id": "GHSA-aaaa-bbbb-0103",
+        "affected": [{"package": package, "ranges": ranges}],
+    }
+    (data / "record.json").write_text(json.dumps(record))
+    (finding,) = scan(repo, capsys, data)["findings"]
+    assert finding["evidence"]["version"] == "1.0.4"
+    assert finding["evidence"]["fixed_in"] == ["1.0.9"]
 
 
 def test_text_report(tmp_path, monkeypatch, capsys):

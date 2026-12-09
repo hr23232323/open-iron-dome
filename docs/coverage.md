@@ -76,12 +76,16 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Pipfile.lock` and lockfiles of other languages are named as unread, not parsed.
 - Only npm and PyPI packages are matched.
 - A `requirements.txt` lists only what was written in it, not what those packages pull in.
+- Only files named `requirements*.txt` are read. A file one of them includes under another name is reported as unread.
+- A lockfile that is a link is reported and not followed.
+- A lockfile covers manifests in folders below it only when its own manifest lists workspace members. Other layouts that share one lockfile are reported as having none.
 - Severity comes from the advisory database's own label. Advisories without one are medium. CVSS scores are not read.
 - A package from a private registry is matched by name, so it can match a public package of the same name.
 - Nothing says whether the vulnerable part of a package is actually used.
 - Python packages are not marked development-only.
 - GitHub Actions, container images and install scripts are not checked.
-- Lockfiles in hidden folders are skipped.
+- Lockfiles in hidden folders and in `venv` folders are skipped without a note.
+- Advisory data counts as covering an ecosystem when it holds any record for it, even one.
 - No signal yet for how urgent an advisory is, such as known exploitation.
 
 ### Tests

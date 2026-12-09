@@ -9,7 +9,7 @@ import re
 import zipfile
 from pathlib import Path
 
-from oidome.deps import pypi_name
+from oidome.deps import VERSION, pypi_name
 
 VULNERABLE_RULE = "repo.deps.known-vulnerability"
 MALICIOUS_RULE = "repo.deps.malicious-package"
@@ -75,6 +75,9 @@ def pep440_key(version):
 
 
 def sort_key(ecosystem, version):
+    """Return a sort key, or None for text that is not a plain, short version."""
+    if not VERSION.fullmatch(version):
+        return None
     return semver_key(version) if ecosystem == "npm" else pep440_key(version)
 
 
@@ -133,7 +136,7 @@ def affects(record, ecosystem, name, version):
             ecosystem == "PyPI"
             and version_key is not None
             and any(
-                isinstance(listed, str) and pep440_key(listed) == version_key
+                isinstance(listed, str) and sort_key(ecosystem, listed) == version_key
                 for listed in versions
             )
         )
@@ -151,14 +154,12 @@ def affects(record, ecosystem, name, version):
                 unknown = True
             elif result:
                 entry_hit = True
-        if entry_hit:
-            hit = True
-            for item in ranges if isinstance(ranges, list) else []:
-                for event in item.get("events", []) if isinstance(item, dict) else []:
-                    value = event.get("fixed") if isinstance(event, dict) else None
-                    key = sort_key(ecosystem, value) if isinstance(value, str) else None
-                    if key and version_key and key > version_key:
+                # Only this range's fix applies. Another range is another release line.
+                for event in events:
+                    value = event.get("fixed")
+                    if value and sort_key(ecosystem, value) > version_key:
                         fixed.add(value)
+        hit = hit or entry_hit
     if hit:
         return True, sorted(fixed, key=lambda value: sort_key(ecosystem, value))
     return (None if unknown else False), []
@@ -167,23 +168,26 @@ def affects(record, ecosystem, name, version):
 def _zipped(path):
     with zipfile.ZipFile(path) as archive:
         for info in archive.infolist():
-            if info.filename.endswith(".json") and info.file_size <= RECORD_SIZE_LIMIT:
-                yield archive.read(info)
+            if info.filename.endswith(".json"):
+                small = info.file_size <= RECORD_SIZE_LIMIT
+                yield archive.read(info) if small else None
 
 
 def _records(path, ecosystems):
     """Yield the bytes of each JSON record in a zip file, or in a folder.
 
-    A folder may hold loose records and zip files. A zip named after an
-    ecosystem, such as npm.zip, is skipped when nothing from it is installed.
+    A record too large to read is yielded as None, so it is counted and not
+    silently dropped. A folder may hold loose records and zip files. A zip
+    named after an ecosystem, such as npm.zip, is skipped when nothing from it
+    is installed.
     """
     path = Path(path)
     if not path.is_dir():
         yield from _zipped(path)
         return
     for file in sorted(path.rglob("*.json")):
-        if file.stat().st_size <= RECORD_SIZE_LIMIT:
-            yield file.read_bytes()
+        small = file.stat().st_size <= RECORD_SIZE_LIMIT
+        yield file.read_bytes() if small else None
     for file in sorted(path.glob("*.zip")):
         if file.stem not in ECOSYSTEMS or file.stem in ecosystems:
             yield from _zipped(file)
@@ -199,11 +203,12 @@ def load(path, wanted):
     for raw in _records(path, {ecosystem for ecosystem, _ in wanted}):
         total += 1
         try:
-            record = json.loads(raw)
-        except ValueError:
-            unreadable += 1
-            continue
-        if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+            record = json.loads(raw) if raw is not None else None
+        except (ValueError, RecursionError):
+            record = None
+        record_id = record.get("id") if isinstance(record, dict) else None
+        # A record whose ID cannot be reported safely cannot become a finding.
+        if not isinstance(record_id, str) or not ADVISORY_ID.fullmatch(record_id):
             unreadable += 1
             continue
         modified = record.get("modified")
@@ -212,7 +217,7 @@ def load(path, wanted):
         affected = record.get("affected")
         if not isinstance(affected, list):
             continue
-        usable = not record.get("withdrawn") and ADVISORY_ID.fullmatch(record["id"])
+        usable = not record.get("withdrawn")
         kept = False
         for entry in affected:
             package = entry.get("package") if isinstance(entry, dict) else None
