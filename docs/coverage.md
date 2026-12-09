@@ -9,8 +9,8 @@ OIDome grows one area at a time, in the order below. An area is done when it has
 | 1 | Cloud Run exposure | Alpha | Which services can anyone on the internet call? |
 | 2 | Cloud Run runtime identity | Alpha | What could a public service do to the project if it were taken over? |
 | 3 | Service account keys | Alpha | Which accounts have long-lived keys someone could have copied? |
-| 4 | Project access | Next | Which accounts and people hold broad roles on the project? |
-| 5 | Storage bucket exposure | Backlog | Which buckets can anyone read or list? |
+| 4 | Project access | Alpha | Which accounts and people hold broad roles on the project? |
+| 5 | Storage bucket exposure | Next | Which buckets can anyone read or list? |
 | 6 | Recent changes | Backlog | Which keys, grants and public settings changed, and who changed them? |
 
 Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and access need the rest. The stages match the roadmap in the [README](../README.md).
@@ -44,6 +44,18 @@ Each usable user-managed key is a finding with its creation and expiry dates. Se
 - Only project-level roles decide severity, with the same limits as area 2.
 - Keys held by people (SSH keys, API keys, HMAC keys) are not covered.
 
+### 4. Project access
+
+Each member that holds Owner or Editor on the project is a finding, whether a person, a group, a domain or a service account.
+
+- Only Owner and Editor count. Roles that can change IAM, act as service accounts or create keys do not yet. People with narrower roles are not listed.
+- Only the project's own policy is read. Access inherited from a folder or organization is not shown.
+- A grant with an IAM condition is reported like any other.
+- The Google APIs service agent is skipped. Other Google service agents (`service-NUMBER@…`) are reported like any account, because their names cannot be told apart from a user's safely.
+- Group members are not expanded.
+- An owner of many projects confirms each project separately. On a real account that is 27 lines for one person.
+- Not checked in an app scan (`--service`).
+
 ### Agent use
 
 Found by handing the skill to a fresh agent with no other knowledge of the tool.
@@ -53,6 +65,6 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 ### Report and speed
 
-- An all-projects report for 27 projects with 58 findings is about 55 KB. Each finding repeats its ID, resource and next step.
+- An all-projects report for 27 projects with 110 findings is about 86 KB, too much for an agent to read whole. Each finding repeats its ID, resource and next step.
 - Top-level `coverage.listed` and `coverage.checked` count Cloud Run services only. Service accounts are counted under `coverage.service_accounts`.
-- One project with 13 service accounts takes about 30 seconds, and 27 projects take about 40. Most of that is gcloud start-up, once per read.
+- One project with 13 service accounts takes about 30 seconds, and 27 projects take 15 to 40. Most of that is gcloud start-up, once per read.

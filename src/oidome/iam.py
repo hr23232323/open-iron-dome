@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from oidome.gcloud import ReadError, read
 
 KEY_RULE = "gcp.iam.user-managed-key"
+ACCESS_RULE = "gcp.iam.broad-project-role"
 # Project roles that let an account change almost anything.
 BROAD_ROLES = ("roles/owner", "roles/editor")
 ROLE_NAME = re.compile(
@@ -18,6 +19,23 @@ KEY_NAME = re.compile(r"projects/[^/]+/serviceAccounts/[^/]+/keys/([0-9a-f]{16,6
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T[0-9:.]+Z")
 # Reading one account's keys takes about three seconds, so read a few at once.
 KEY_WORKERS = 6
+# Member names end up in finding IDs and on the terminal, so keep them plain.
+MEMBER = re.compile(r"[A-Za-z0-9._%+@:/?=-]{1,300}")
+MEMBER_TYPES = {
+    "user": "user",
+    "group": "group",
+    "domain": "domain",
+    "serviceAccount": "service_account",
+    "deleted": "deleted",
+}
+PUBLIC_MEMBERS = ("allUsers", "allAuthenticatedUsers")
+# Google gives this account Editor on every project and says to leave it alone.
+GOOGLE_APIS_AGENT = re.compile(
+    r"serviceAccount:[0-9]+@cloudservices\.gserviceaccount\.com"
+)
+ACCESS_NEXT_STEP = (
+    "Confirm this member needs the role. Replace it with narrower roles if not."
+)
 KEY_NEXT_STEP = "Confirm what still uses this key. Delete it if nothing does."
 BROAD_KEY_NEXT_STEP = (
     "Anyone with a copy of this key can change most of the project. "
@@ -173,3 +191,39 @@ def add_key_roles(result, roles):
         if held and any(role in held for role in BROAD_ROLES):
             finding["severity"] = "high"
             finding["next_step"] = BROAD_KEY_NEXT_STEP
+
+
+def add_broad_members(result, roles):
+    """Add a finding for each member holding Owner or Editor on the project."""
+    project = result.project
+    for member in sorted(roles):
+        if GOOGLE_APIS_AGENT.fullmatch(member):
+            continue
+        for role in BROAD_ROLES:
+            if role not in roles[member]:
+                continue
+            if not MEMBER.fullmatch(member):
+                result.error(
+                    f"projects/{project} IAM policy",
+                    "A member with a broad role has a name that could not be read.",
+                )
+                continue
+            resource = f"projects/{project}/members/{member}/{role}"
+            public = member in PUBLIC_MEMBERS
+            result.findings.append(
+                {
+                    "id": f"{ACCESS_RULE}:{resource}",
+                    "rule": ACCESS_RULE,
+                    "provider": "gcp",
+                    "resource": resource,
+                    "severity": "high" if public else "info",
+                    "evidence": {
+                        "member": member,
+                        "member_type": "public"
+                        if public
+                        else MEMBER_TYPES.get(member.partition(":")[0], "other"),
+                        "role": role,
+                    },
+                    "next_step": ACCESS_NEXT_STEP,
+                }
+            )

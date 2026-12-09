@@ -26,7 +26,10 @@ class Scan:
     # None until the service account inventory has been read.
     accounts_listed: int | None = None
     accounts_checked: int = 0
-    keys_in_scope: bool = False
+    # Keys and project access belong to the project, so an app scan skips them.
+    project_scope: bool = False
+    # None until a read of the project IAM policy has been tried.
+    policy_read: bool | None = None
     findings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
@@ -51,8 +54,8 @@ class Scan:
         return {
             "schema_version": 2,
             "project": self.project,
-            "checks": [*cloud_run.RULES, iam.KEY_RULE]
-            if self.keys_in_scope
+            "checks": [*cloud_run.RULES, iam.KEY_RULE, iam.ACCESS_RULE]
+            if self.project_scope
             else list(cloud_run.RULES),
             "coverage": {
                 **self.coverage(),
@@ -61,8 +64,9 @@ class Scan:
                     "listed": self.accounts_listed,
                     "checked": self.accounts_checked,
                 }
-                if self.keys_in_scope
+                if self.project_scope
                 else None,
+                "project_policy_read": self.policy_read,
             },
             "findings": findings[:REPORT_LIMIT],
             "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
@@ -76,8 +80,8 @@ class Scan:
 
 
 def _add_roles(result, progress):
-    """Say what the accounts behind each finding can do to the project."""
-    if not result.findings:
+    """Say who holds broad roles, and what the accounts behind findings can do."""
+    if not result.findings and not result.project_scope:
         return
     if progress:
         progress("Reading project roles…")
@@ -86,8 +90,11 @@ def _add_roles(result, progress):
     except ReadError as exc:
         result.error(f"projects/{result.project} IAM policy", exc)
         roles = None
+    result.policy_read = roles is not None
     iam.add_key_roles(result, roles)
     cloud_run.add_identity(result, roles)
+    if result.project_scope and roles is not None:
+        iam.add_broad_members(result, roles)
 
 
 def _collect(project, progress, services_requested=()):
@@ -102,8 +109,7 @@ def _collect(project, progress, services_requested=()):
         return result
     cloud_run.collect_services(result, progress, services_requested)
     if not services_requested:
-        # An app scan is about the chosen services. Keys belong to the project.
-        result.keys_in_scope = True
+        result.project_scope = True
         iam.collect_keys(result, progress)
     _add_roles(result, progress)
     return result
@@ -207,7 +213,7 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
     report = {
         "schema_version": 2,
         "scope": "all-projects",
-        "checks": [*cloud_run.RULES, iam.KEY_RULE],
+        "checks": [*cloud_run.RULES, iam.KEY_RULE, iam.ACCESS_RULE],
         "coverage": coverage,
         "projects": reports,
     }

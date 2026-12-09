@@ -18,11 +18,18 @@ oidome scan --project YOUR_PROJECT_ID
 oidome scan --all-projects
 ```
 
-For an app, list its Cloud Run services. A bare name matches across regions, and service account keys are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
+For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
 
 Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
 
-The scan runs three checks. The first looks for Cloud Run services with unrestricted ingress and either a disabled Invoker IAM check or an unconditional service-level grant that lets `allUsers` or `allAuthenticatedUsers` (any Google account) invoke it. The second flags public services whose runtime account has Owner or Editor on the project. The third lists user-managed service account keys, which are downloadable files that never have to be rotated. It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope. The [coverage plan](docs/coverage.md) lists the known gaps.
+The scan runs four checks:
+
+- **Public services.** Cloud Run services with unrestricted ingress that anyone, or any Google account, can invoke.
+- **What a public service could do.** Public services whose runtime account has Owner or Editor on the project.
+- **Keys.** User-managed service account keys, which are downloadable files that never have to be rotated.
+- **Broad access.** Every person, group and account that holds Owner or Editor on the project.
+
+It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope. The [coverage plan](docs/coverage.md) lists the known gaps.
 
 In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status, with the last deploy date and runtime account under each. A second table lists public services whose account has Owner or Editor on the project. Each row in either table is confirmed on its own. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
 
@@ -46,8 +53,8 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Remember intentional exposures by finding ID | | | ✅ | |
 | Runtime identity: what a public Cloud Run service's account can do | | | ✅ | |
 | Access: user-managed service account keys | | | ✅ | |
-| Access: accounts and people with broad project roles | | ○ | | |
-| Exposure: public Storage buckets | ○ | | | |
+| Access: accounts and people with broad project roles | | | ✅ | |
+| Exposure: public Storage buckets | | ○ | | |
 | Changes: recent keys, role grants and public access | ○ | | | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |

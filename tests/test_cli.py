@@ -631,7 +631,6 @@ def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
         if args[1:3] == ["iam", "service-accounts"]:
             return subprocess.CompletedProcess(args, 0, b"[]", b"")
         if args[1:3] == ["projects", "get-iam-policy"]:
-            assert args[3] == "good-project"
             return subprocess.CompletedProcess(args, 0, b'{"bindings": []}', b"")
         assert args[1:4] == ["run", "services", "list"]
         if "--project=denied-project" in args:
@@ -649,7 +648,7 @@ def test_all_projects_from_non_repo_keeps_success_and_failed_coverage(
         main(["scan", "--all-projects", "--intent-file", str(decisions), "--json"]) == 1
     )
     report = json.loads(capsys.readouterr().out)
-    assert len(seen) == 6 and report["scope"] == "all-projects"
+    assert len(seen) == 7 and report["scope"] == "all-projects"
     assert report["coverage"]["status"] == "incomplete"
     assert (report["coverage"]["checked"], report["coverage"]["listed"]) == (1, 2)
     failed, good = report["projects"]
@@ -703,6 +702,7 @@ def test_project_without_the_cloud_run_api_is_a_complete_empty_result(
             "errors_omitted": 0,
             "api_enabled": False,
             "service_accounts": {"listed": 0, "checked": 0},
+            "project_policy_read": True,
         }
         assert report["findings"] == []
     else:
@@ -737,6 +737,8 @@ def test_all_projects_stays_complete_when_some_have_no_cloud_run_api(
             return subprocess.CompletedProcess(args, 0, inventory, b"")
         if args[1:3] == ["iam", "service-accounts"]:
             return subprocess.CompletedProcess(args, 0, b"[]", b"")
+        if args[1:3] == ["projects", "get-iam-policy"]:
+            return subprocess.CompletedProcess(args, 0, b'{"bindings": []}', b"")
         if "--project=empty-project" in args:
             return subprocess.CompletedProcess(args, 1, b"", api_off("empty-project"))
         return subprocess.CompletedProcess(args, 0, b"[]", b"")
@@ -790,8 +792,10 @@ def test_public_service_with_a_broad_role_gets_a_second_high_finding(
         cloud_run.RULE,
         cloud_run.IDENTITY_RULE,
         iam.KEY_RULE,
+        iam.ACCESS_RULE,
     ]
-    identity, api, web = report["findings"]
+    identity, api, web, access = report["findings"]
+    assert access["rule"] == iam.ACCESS_RULE
     # The broad identity is its own high finding and sorts first.
     assert identity["rule"] == cloud_run.IDENTITY_RULE
     assert identity["id"] == f"{cloud_run.IDENTITY_RULE}:{web['resource']}"
@@ -846,7 +850,8 @@ def test_exposure_and_identity_are_confirmed_separately(monkeypatch, tmp_path, c
     stub_gcloud(monkeypatch, (0, [app], b""), project_policy=(0, policy, b""))
     assert main([*SCAN, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    identity, exposure = report["findings"]
+    identity, access, exposure = report["findings"]
+    assert access["rule"] == iam.ACCESS_RULE and not access["intentional"]
     assert exposure["intentional"] and exposure["intent_reason"] == "public website"
     assert identity["rule"] == cloud_run.IDENTITY_RULE and not identity["intentional"]
     assert identity["evidence"]["broad_roles"] == ["roles/owner"]
@@ -854,6 +859,7 @@ def test_exposure_and_identity_are_confirmed_separately(monkeypatch, tmp_path, c
 
     with (tmp_path / ".oidome/intent.txt").open("a") as decisions:
         decisions.write(f"{cloud_run.IDENTITY_RULE}:{resource} # accepted for now\n")
+        decisions.write(f"{access['id']} # the default account, for now\n")
     stub_gcloud(monkeypatch, (0, [app], b""), project_policy=(0, policy, b""))
     assert main([*SCAN, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
@@ -880,7 +886,7 @@ def test_unreadable_project_policy_keeps_findings_and_marks_coverage(
     )
 
 
-def test_project_policy_is_not_read_when_nothing_is_public(monkeypatch, capsys):
+def test_app_scan_reads_no_project_policy_when_nothing_is_public(monkeypatch, capsys):
     # With no project policy to hand out, the stub fails if one is requested.
     stub_gcloud(
         monkeypatch,
@@ -888,8 +894,10 @@ def test_project_policy_is_not_read_when_nothing_is_public(monkeypatch, capsys):
         (0, {"bindings": []}, b""),
         project_policy=None,
     )
-    assert main([*SCAN, "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["findings"] == []
+    assert main([*SCAN, "--service", "private", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["findings"] == []
+    assert report["coverage"]["project_policy_read"] is None
 
 
 KEYED = "deployer@example-project.iam.gserviceaccount.com"
@@ -930,7 +938,8 @@ def test_user_managed_keys_are_findings_and_broad_roles_make_them_high(
     assert main([*SCAN, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["coverage"]["service_accounts"] == {"listed": 3, "checked": 3}
-    broad, plain = report["findings"]
+    broad, access, plain = report["findings"]
+    assert access["evidence"]["member"] == f"serviceAccount:{KEYED}"
     assert broad["id"] == (
         f"{iam.KEY_RULE}:projects/example-project/serviceAccounts/{KEYED}/keys/{KEY_ID}"
     )
@@ -1042,3 +1051,102 @@ def test_only_listed_read_only_commands_can_run(monkeypatch):
             gcloud.read(command, "json")
     # Every allowed command is a list or a policy read.
     assert {command[-1] for command in gcloud.ALLOWED} == {"list", "get-iam-policy"}
+
+
+def test_members_with_owner_or_editor_are_findings(monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "200")
+    agent = "serviceAccount:123456@cloudservices.gserviceaccount.com"
+    policy = {
+        "bindings": [
+            {"role": "roles/owner", "members": ["user:ada@example.test"]},
+            {
+                "role": "roles/editor",
+                "members": [
+                    "group:devs@example.test",
+                    f"serviceAccount:{DEFAULT_ACCOUNT}",
+                    agent,
+                    "allAuthenticatedUsers",
+                    "user:bad name\x1b[31m@example.test",
+                ],
+            },
+            {"role": "roles/viewer", "members": ["user:reader@example.test"]},
+        ]
+    }
+    stub_gcloud(monkeypatch, (0, [], b""), project_policy=(0, policy, b""))
+    assert main([*SCAN, "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["coverage"]["project_policy_read"] is True
+    # A name that is not plain text is a coverage gap, never output.
+    assert [error["resource"] for error in report["coverage"]["errors"]] == [
+        "projects/example-project IAM policy"
+    ]
+    assert "\\u001b" not in json.dumps(report)
+    found = {
+        item["evidence"]["member"]: (
+            item["evidence"]["member_type"],
+            item["evidence"]["role"],
+            item["severity"],
+        )
+        for item in report["findings"]
+    }
+    # Google's own API agent is skipped, and Viewer is not a broad role.
+    assert found == {
+        "allAuthenticatedUsers": ("public", "roles/editor", "high"),
+        "group:devs@example.test": ("group", "roles/editor", "info"),
+        f"serviceAccount:{DEFAULT_ACCOUNT}": (
+            "service_account",
+            "roles/editor",
+            "info",
+        ),
+        "user:ada@example.test": ("user", "roles/owner", "info"),
+    }
+    owner = next(item for item in report["findings"] if "ada" in item["id"])
+    assert owner["id"] == (
+        f"{iam.ACCESS_RULE}:projects/example-project/members/"
+        "user:ada@example.test/roles/owner"
+    )
+
+    del policy["bindings"][1]["members"][-1]
+    stub_gcloud(monkeypatch, (0, [], b""), project_policy=(0, policy, b""))
+    assert main(SCAN) == 0
+    out = capsys.readouterr().out
+    assert "Owner or Editor held by 4 members" in out
+    rows = [line.split() for line in out.splitlines() if "needs review" in line]
+    assert ["ada@example.test", "Owner", "needs", "review"] in rows
+    assert ["default", "compute", "account", "Editor", "needs", "review"] in rows
+    assert ["group:devs@example.test", "Editor", "needs", "review"] in rows
+
+
+def test_unreadable_project_policy_says_access_is_unknown(monkeypatch, capsys):
+    stub_gcloud(monkeypatch, (0, [], b""), project_policy=(1, {}, b"PERMISSION_DENIED"))
+    assert main(SCAN) == 1
+    out = capsys.readouterr().out
+    assert "Project roles unavailable" in out
+    assert "No member holds Owner or Editor" not in out
+
+
+def test_all_projects_lists_each_broad_member_once(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "200")
+
+    def run(args, **kwargs):
+        if args[1:3] == ["projects", "list"]:
+            inventory = [{"projectId": "one"}, {"projectId": "two"}]
+            return subprocess.CompletedProcess(args, 0, json.dumps(inventory), b"")
+        if args[1:3] == ["projects", "get-iam-policy"]:
+            policy = {
+                "bindings": [
+                    {"role": "roles/owner", "members": ["user:ada@example.test"]}
+                ]
+            }
+            return subprocess.CompletedProcess(args, 0, json.dumps(policy), b"")
+        return subprocess.CompletedProcess(args, 0, b"[]", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert main(["scan", "--all-projects"]) == 0
+    out = capsys.readouterr().out
+    # Projects with nothing but their owner stay on the quiet line.
+    assert "No Cloud Run services (2): one, two" in out
+    assert "Owner or Editor held by" not in out
+    row = next(line for line in out.splitlines() if line.startswith("ada@"))
+    assert row.split() == ["ada@example.test", "Owner", "2", "needs", "review"]

@@ -142,6 +142,47 @@ def _print_keys(findings, color):
     _print_table(headers, rows, [""] * len(rows), color)
 
 
+def _member_label(member):
+    kind, _, name = member.partition(":")
+    if kind == "serviceAccount" and name.endswith(
+        "-compute@developer.gserviceaccount.com"
+    ):
+        return "default compute account"
+    return name if kind in ("user", "serviceAccount") else member
+
+
+def _role_label(finding):
+    return finding["evidence"]["role"].removeprefix("roles/").capitalize()
+
+
+def _print_access(findings, color):
+    rows = [
+        (_member_label(item["evidence"]["member"]), _role_label(item), _review(item))
+        for item in findings
+    ]
+    _print_table(("Member", "Role", "Review"), rows, [""] * len(rows), color)
+
+
+def _print_access_summary(reports, color):
+    """One row per member and role, so the same owner is not repeated per project."""
+    projects = {}
+    for report in reports:
+        for item in report["findings"]:
+            if item["rule"] == iam.ACCESS_RULE:
+                key = (_member_label(item["evidence"]["member"]), _role_label(item))
+                projects.setdefault(key, []).append(item["intentional"])
+    if not projects:
+        return
+    print("\nOwner or Editor across projects")
+    print("Each can change almost everything in those projects.\n")
+    rows = [
+        (member, role, str(len(seen)), "intentional" if all(seen) else "needs review")
+        for (member, role), seen in sorted(projects.items())
+    ]
+    headers = ("Member", "Role", "Projects", "Review")
+    _print_table(headers, rows, [""] * len(rows), color)
+
+
 def _print_table(headers, rows, details, color):
     widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
     separators = 2 * (len(headers) - 1)
@@ -176,7 +217,7 @@ def _print_table(headers, rows, details, color):
             print("\n".join(_tint(line, "2", color) for line in lines))
 
 
-def _print_report(report, hint=True):
+def _print_report(report, hint=True, access=True):
     coverage = report["coverage"]
     styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
     color = styled and not os.environ.get("NO_COLOR")
@@ -208,6 +249,7 @@ def _print_report(report, hint=True):
     exposure = [item for item in findings if item["rule"] == cloud_run.RULE]
     identity = [item for item in findings if item["rule"] == cloud_run.IDENTITY_RULE]
     keys = [item for item in findings if item["rule"] == iam.KEY_RULE]
+    members = [item for item in findings if item["rule"] == iam.ACCESS_RULE]
     if exposure:
         noun = "service" if len(exposure) == 1 else "services"
         print(f"\nPublic invocation configured on {len(exposure)} {noun}")
@@ -240,6 +282,16 @@ def _print_report(report, hint=True):
         print(
             ("\n" if findings else "") + "No user-managed service account keys found."
         )
+    if access and members:
+        count = len({item["evidence"]["member"] for item in members})
+        noun = "member" if count == 1 else "members"
+        print(f"\nOwner or Editor held by {count} {noun}")
+        print("Each can change almost everything in the project.\n")
+        _print_access(members, color)
+    elif access and coverage["project_policy_read"] is False:
+        print("Project roles unavailable because the project policy was not read.")
+    elif access and accounts:
+        print("No member holds Owner or Editor directly.")
     if report["findings_omitted"]:
         print(f"Additional findings: {report['findings_omitted']}")
     if hint and any(not finding["intentional"] for finding in findings):
@@ -297,13 +349,14 @@ def _print_all(report):
     }
     for project_report in report["projects"]:
         checked = project_report["coverage"]
+        # Project access is summarized once below, across all projects.
         if (
-            project_report["findings"]
+            any(item["rule"] != iam.ACCESS_RULE for item in project_report["findings"])
             or checked["errors"]
             or "intent_review" in project_report
         ):
             print()
-            _print_report(project_report, hint=False)
+            _print_report(project_report, hint=False, access=False)
         elif not checked["api_enabled"]:
             quiet["Cloud Run API not enabled"].append(project_report["project"])
         elif checked["listed"] == 0:
@@ -322,6 +375,8 @@ def _print_all(report):
                     break_on_hyphens=False,
                 )
             )
+    styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+    _print_access_summary(report["projects"], styled and not os.environ.get("NO_COLOR"))
     if any(
         not finding["intentional"]
         for project_report in report["projects"]

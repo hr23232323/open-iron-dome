@@ -33,7 +33,7 @@ Google Cloud is the first provider. Other clouds will emit the same findings for
 
 For Cloud Run, report the ingress setting alongside the evidence for unauthenticated invocation. That evidence can be a disabled Invoker IAM check, or a grant of any predefined role that includes `run.routes.invoke` to `allUsers` or `allAuthenticatedUsers`. Custom roles are not read. Describe what the platform allows. The app may still require its own login. See Google's [public access](https://docs.cloud.google.com/run/docs/authenticating/public) and [ingress](https://docs.cloud.google.com/run/docs/securing/ingress) guides.
 
-The Cloud Run check uses the signed-in Google Cloud CLI to list services across regions and get service IAM policies. It needs `run.services.list` and `run.services.getIamPolicy`. When a project has findings, it also reads the project IAM policy once, which needs `resourcemanager.projects.getIamPolicy`. The scanner disables gcloud prompts, usage reporting, update checks and file logging for these calls. It never requests a token itself. Every cloud read goes through one function that refuses any command outside a fixed list of list and get-iam-policy calls.
+The Cloud Run check uses the signed-in Google Cloud CLI to list services across regions and get service IAM policies. It needs `run.services.list` and `run.services.getIamPolicy`. A project scan also reads the project IAM policy once, which needs `resourcemanager.projects.getIamPolicy`. An app scan reads it only when a service has a finding. The scanner disables gcloud prompts, usage reporting, update checks and file logging for these calls. It never requests a token itself. Every cloud read goes through one function that refuses any command outside a fixed list of list and get-iam-policy calls.
 
 An app scan filters the service inventory and reads policies only for selected services. An unobserved requested service makes coverage incomplete. Only `--all-projects` runs `gcloud projects list` to discover visible active projects. Its JSON wraps the individual reports in `projects`; top-level coverage counts listed and fully checked projects. A failure in one project leaves other projects' results available. Projects are checked six at a time. Each project is its own quota consumer, and one at a time took two minutes for 27 real projects, longer than many agent tool timeouts.
 
@@ -51,7 +51,9 @@ The report includes up to 100 findings and 100 coverage errors, with separate co
 
 The keys check lists the project's service accounts, then each account's user-managed keys. It needs `iam.serviceAccounts.list` and `iam.serviceAccountKeys.list`. Each usable key is a finding under `gcp.iam.user-managed-key` with `created_at`, `expires_at` (null when it never expires), `account_disabled` and the account's `project_roles`. It is `high` when those roles include Owner or Editor. Disabled and expired keys are skipped. `coverage.service_accounts` counts accounts listed and checked, and is null in an app scan, which leaves keys out.
 
-All checks share one read of the project IAM policy, made only when there is a finding to explain. gcloud processes are capped at twice the CPU count, up to 16.
+The access check reports each member that holds Owner or Editor in the project IAM policy, as a finding under `gcp.iam.broad-project-role` with `member`, `member_type` (`user`, `group`, `domain`, `service_account`, `public`, `deleted` or `other`) and `role`. It is `high` for a public member and `info` otherwise. The Google APIs service agent, which Google gives Editor on every project, is skipped. App scans leave it out. `coverage.project_policy_read` is true, false when the read failed, or null when no read was needed.
+
+All checks share one read of the project IAM policy. In the terminal, `--all-projects` lists each member once with a count of projects. gcloud processes are capped at twice the CPU count, up to 16.
 
 ## Running before a PyPI release
 
