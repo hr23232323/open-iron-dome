@@ -1150,3 +1150,17 @@ def test_all_projects_lists_each_broad_member_once(monkeypatch, tmp_path, capsys
     assert "Owner or Editor held by" not in out
     row = next(line for line in out.splitlines() if line.startswith("ada@"))
     assert row.split() == ["ada@example.test", "Owner", "2", "needs", "review"]
+
+
+def test_json_file_saves_the_report_beside_the_text(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    stub_gcloud(monkeypatch, (0, [service("web", ingress="internal")], b""))
+    assert main([*SCAN, "--json-file", ".oidome/report.json"]) == 0
+    assert "Exposure and access · example-project" in capsys.readouterr().out
+    saved = tmp_path / ".oidome/report.json"
+    assert json.loads(saved.read_text())["project"] == "example-project"
+    assert saved.stat().st_mode & 0o077 == 0
+
+    stub_gcloud(monkeypatch, (0, [], b""))
+    assert main([*SCAN, "--json-file", str(tmp_path)]) == 2
+    assert "Could not write" in capsys.readouterr().err

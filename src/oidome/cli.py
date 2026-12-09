@@ -53,6 +53,12 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--json", action="store_true", help="Print the scan report as JSON."
     )
+    scan.add_argument(
+        "--json-file",
+        type=Path,
+        metavar="PATH",
+        help="Also save the JSON report to PATH. Useful when it is long.",
+    )
 
     return parser
 
@@ -448,4 +454,14 @@ def main(argv: list[str] | None = None) -> int:
         _print_all(report)
     else:
         _print_report(report)
+    if args.json_file:
+        try:
+            args.json_file.parent.mkdir(parents=True, exist_ok=True)
+            # Scan output is sensitive, so a new file is readable by its owner only.
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+            with os.fdopen(os.open(args.json_file, flags, 0o600), "w") as saved:
+                json.dump(report, saved)
+        except OSError:
+            print("Could not write the --json-file.", file=sys.stderr)
+            return 2
     return 0 if report["coverage"]["status"] == "complete" else 1

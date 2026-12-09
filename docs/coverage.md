@@ -65,6 +65,6 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 ### Report and speed
 
-- An all-projects report for 27 projects with 110 findings is about 86 KB, too much for an agent to read whole. Each finding repeats its ID, resource and next step.
+- An all-projects report for 27 projects with 110 findings is about 86 KB, too much for an agent to read whole, so the skill saves it with `--json-file` and reads the 17 KB text report. Each finding repeats its ID, resource and next step; dropping those would break the JSON shape.
 - Top-level `coverage.listed` and `coverage.checked` count Cloud Run services only. Service accounts are counted under `coverage.service_accounts`.
 - One project with 13 service accounts takes about 30 seconds, and 27 projects take 15 to 40. Most of that is gcloud start-up, once per read.

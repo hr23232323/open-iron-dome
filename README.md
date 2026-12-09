@@ -18,6 +18,8 @@ oidome scan --project YOUR_PROJECT_ID
 oidome scan --all-projects
 ```
 
+Add `--json` for the full report, or `--json-file PATH` to save it beside the text.
+
 For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
 
 Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
@@ -31,7 +33,7 @@ The scan runs four checks:
 
 It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope. The [coverage plan](docs/coverage.md) lists the known gaps.
 
-In a terminal, the CLI shows discovery progress and the current service count, then lists matching services by name, region, reason and review status, with the last deploy date and runtime account under each. A second table lists public services whose account has Owner or Editor on the project. Each row in either table is confirmed on its own. Use `--json` for the full finding IDs, evidence and coverage. Exit code 0 means the check completed, including when it found something. Exit code 1 means coverage is incomplete.
+The report has one table per check, and each row is confirmed on its own. Exit code 0 means the scan completed, including when it found something. Exit code 1 means coverage is incomplete.
 
 Terminal colors highlight coverage and findings that need review. Set `NO_COLOR=1` for monochrome.
 

@@ -11,7 +11,7 @@ OIDome is a read-only scanner. You run it, explain what it found and record only
 
 - One project: `oidome scan --project PROJECT_ID --json`
 - One app: add `--service NAME` for each of its services (`REGION/NAME` also works). If you don't know the names, scan the project first, then ask the owner which services belong to the app.
-- Everything: `oidome scan --all-projects --json`. This can take minutes.
+- Everything: `oidome scan --all-projects --json-file .oidome/report.json`. This can take a minute. It prints a short text report and saves the full JSON, which for many projects is too long to read whole. Read the text, then look up what you need in the file, for example `grep -o '"id": "[^"]*NAME[^"]*"' .oidome/report.json` for the IDs that mention a service, account or member.
 
 If `oidome` is not installed, prefix the same arguments with `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome`.
 
@@ -65,4 +65,4 @@ Confirm the recorded IDs now show `intentional: true`. Check `intent_review.unma
 
 ## Privacy
 
-Show findings to the owner. Keep scan output, finding IDs, log lines and credentials out of commits, issues and anything shared, unless the owner decides otherwise.
+Show findings to the owner. Keep scan output, finding IDs, log lines and credentials out of commits, issues and anything shared, unless the owner decides otherwise. `.oidome/` holds decisions and saved reports: if the directory is inside a repository and not ignored, tell the owner.
