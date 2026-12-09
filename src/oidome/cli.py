@@ -128,10 +128,7 @@ def _print_identity(findings, color):
     for finding in findings:
         evidence = finding["evidence"]
         account = _account_label(evidence["runtime_service_account"])
-        roles = " and ".join(
-            {"roles/owner": "Owner", "roles/editor": "Editor"}[role]
-            for role in evidence["broad_roles"]
-        )
+        roles = " and ".join(iam.BROAD_ROLES[role] for role in evidence["broad_roles"])
         rows.append(
             (*_place(finding), account.removeprefix("the "), roles, _review(finding))
         )
@@ -148,9 +145,7 @@ def _print_keys(findings, color):
         expires = (evidence["expires_at"] or "never")[:10]
         roles = evidence.get("project_roles")
         role = " and ".join(
-            label
-            for name, label in (("roles/owner", "Owner"), ("roles/editor", "Editor"))
-            if name in (roles or [])
+            label for name, label in iam.BROAD_ROLES.items() if name in (roles or [])
         )
         if not role:
             role = "unknown" if roles is None else "none"
@@ -161,15 +156,18 @@ def _print_keys(findings, color):
 
 def _member_label(member):
     kind, _, name = member.partition(":")
-    if kind == "serviceAccount" and name.endswith(
-        "-compute@developer.gserviceaccount.com"
-    ):
-        return "default compute account"
-    return name if kind in ("user", "serviceAccount") else member
+    if kind == "serviceAccount":
+        if name.endswith("-compute@developer.gserviceaccount.com"):
+            return "default compute account"
+        if name.endswith("@appspot.gserviceaccount.com"):
+            return "App Engine default account"
+        # What is left names the account and the project that holds it.
+        return name.removesuffix(".iam.gserviceaccount.com")
+    return name if kind == "user" else member
 
 
 def _role_label(finding):
-    return finding["evidence"]["role"].removeprefix("roles/").capitalize()
+    return iam.BROAD_ROLES[finding["evidence"]["role"]]
 
 
 def _print_access(findings, color):
@@ -192,8 +190,8 @@ def _print_access_summary(reports, color):
                 )
     if not projects:
         return
-    print("\nOwner or Editor across projects")
-    print("Each can change almost everything in those projects.\n")
+    print("\nBroad roles across projects")
+    print("Each can change almost everything there, or grant that to themselves.\n")
     rows = [
         (
             member,
@@ -219,7 +217,9 @@ def _print_table(headers, rows, details, color):
 
     def print_row(row):
         columns = [
-            textwrap.wrap(cell, width) for cell, width in zip(row, widths, strict=True)
+            # Names break at spaces only, so a wrapped one can still be searched.
+            textwrap.wrap(cell, width, break_on_hyphens=False)
+            for cell, width in zip(row, widths, strict=True)
         ]
         for line in zip_longest(*columns, fillvalue=""):
             cells = [
@@ -311,13 +311,13 @@ def _print_report(report, hint=True, access=True):
     if access and members:
         count = len({item["evidence"]["member"] for item in members})
         noun = "member" if count == 1 else "members"
-        print(f"\nOwner or Editor held by {count} {noun}")
-        print("Each can change almost everything in the project.\n")
+        print(f"\nBroad roles held by {count} {noun}")
+        print("Each can change almost everything here, or grant that to themselves.\n")
         _print_access(members, color)
     elif access and coverage["project_policy_read"] is False:
         print("Project roles unavailable because the project policy was not read.")
     elif access and accounts:
-        print("No member holds Owner or Editor directly.")
+        print("No member holds a broad role directly.")
     if report["findings_omitted"]:
         print(f"Additional findings: {report['findings_omitted']}")
     if hint and findings:

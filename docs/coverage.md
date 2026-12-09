@@ -28,15 +28,15 @@ Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and 
 
 ### 2. Cloud Run runtime identity
 
-Each public service's finding lists its runtime account's project roles. When they include Owner or Editor, the service gets a second, high-severity finding that is confirmed separately from the exposure.
+Each public service's finding lists its runtime account's project roles. When they include a broad role (Owner, Editor, Project IAM Admin or Security Admin), the service gets a second, high-severity finding that is confirmed separately from the exposure.
 
 - Only project-level roles are read. Roles inherited from a folder or organization, and grants on single resources, are not.
-- Only Owner and Editor produce the high finding. Other powerful roles, such as one that can change IAM, do not yet.
+- Roles that let a member act as the project's service accounts (Service Account Token Creator, Key Admin, Admin and User) are not broad roles yet. One real account behind a finding holds Token Creator.
 - Roles are read only for public services. A private service running as Editor is not reported.
 
 ### 3. Service account keys
 
-Each usable user-managed key is a finding with its creation and expiry dates. Severity is high when the key's account holds Owner or Editor on the project.
+Each usable user-managed key is a finding with its creation and expiry dates. Severity is high when the key's account holds a broad role on the project.
 
 - Keys are not checked in an app scan (`--service`), because they belong to the project.
 - Disabled and expired keys are skipped. Someone with IAM access could re-enable a disabled key.
@@ -46,9 +46,9 @@ Each usable user-managed key is a finding with its creation and expiry dates. Se
 
 ### 4. Project access
 
-Each member that holds Owner or Editor on the project is a finding, whether a person, a group, a domain or a service account.
+Each member that holds a broad role on the project is a finding, whether a person, a group, a domain or a service account.
 
-- Only Owner and Editor count. Roles that can change IAM, act as service accounts or create keys do not yet. People with narrower roles are not listed.
+- Only broad roles count, with the same limit as area 2. People with narrower roles are not listed.
 - Only the project's own policy is read. Access inherited from a folder or organization is not shown.
 - A grant with an IAM condition is reported like any other.
 - The Google APIs service agent is skipped. Other Google service agents (`service-NUMBER@…`) are reported like any account, because their names cannot be told apart from a user's safely.
@@ -63,7 +63,7 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 - The skill installs from the head of `main` with `uvx`. There is no tagged release to pin to yet.
 - The agent has to find real use in request logs itself. The scan reads no logs.
 - A scan cannot be limited to some checks. An agent asked only about access still gets the Cloud Run tables.
-- The key and access tables show only Owner and Editor. An account's other roles are in the JSON.
+- The key and access tables show only broad roles. An account's other roles are in the JSON.
 
 ### Report and speed
 

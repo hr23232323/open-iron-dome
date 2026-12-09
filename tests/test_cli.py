@@ -961,6 +961,8 @@ def test_user_managed_keys_are_findings_and_broad_roles_make_them_high(
     out = capsys.readouterr().out
     assert "3/3 service accounts checked" in out
     assert "User-managed keys on 2 service accounts" in out
+    # In the access table an account is named with the project that holds it.
+    assert "deployer@example-project Editor needs review" in " ".join(out.split())
     # The other key's account has no broad role, and the table says so.
     assert any(line.split()[3:4] == ["none"] for line in out.splitlines())
     assert "3 findings: 3 need review, 0 intentional" in out
@@ -1113,7 +1115,7 @@ def test_members_with_owner_or_editor_are_findings(monkeypatch, capsys):
     stub_gcloud(monkeypatch, (0, [], b""), project_policy=(0, policy, b""))
     assert main(SCAN) == 0
     out = capsys.readouterr().out
-    assert "Owner or Editor held by 4 members" in out
+    assert "Broad roles held by 4 members" in out
     rows = [line.split() for line in out.splitlines() if "needs review" in line]
     assert ["ada@example.test", "Owner", "needs", "review"] in rows
     assert ["default", "compute", "account", "Editor", "needs", "review"] in rows
@@ -1125,7 +1127,7 @@ def test_unreadable_project_policy_says_access_is_unknown(monkeypatch, capsys):
     assert main(SCAN) == 1
     out = capsys.readouterr().out
     assert "Project roles unavailable" in out
-    assert "No member holds Owner or Editor" not in out
+    assert "No member holds a broad role" not in out
 
 
 def test_all_projects_lists_each_broad_member_once(monkeypatch, tmp_path, capsys):
@@ -1150,7 +1152,7 @@ def test_all_projects_lists_each_broad_member_once(monkeypatch, tmp_path, capsys
     out = capsys.readouterr().out
     # Projects with nothing but their owner stay on the quiet line.
     assert "No Cloud Run services (2): one, two" in out
-    assert "Owner or Editor held by" not in out
+    assert "Broad roles held by" not in out
     row = next(line for line in out.splitlines() if line.startswith("ada@"))
     assert row.split() == [
         "ada@example.test",
@@ -1175,3 +1177,42 @@ def test_json_file_saves_the_report_beside_the_text(monkeypatch, tmp_path, capsy
     stub_gcloud(monkeypatch, (0, [], b""))
     assert main([*SCAN, "--json-file", str(tmp_path)]) == 2
     assert "Could not write" in capsys.readouterr().err
+
+
+def test_roles_that_can_rewrite_the_project_policy_count_as_broad(monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "200")
+    app = with_account(service("web", **{"invoker-iam-disabled": "true"}), OWN_ACCOUNT)
+    policy = {
+        "bindings": [
+            {
+                "role": "roles/iam.securityAdmin",
+                "members": [f"serviceAccount:{OWN_ACCOUNT}"],
+            },
+            {
+                "role": "roles/resourcemanager.projectIamAdmin",
+                "members": ["user:ada@example.test"],
+            },
+            # Powerful, but it cannot change the project policy on its own.
+            {"role": "roles/run.admin", "members": ["user:dev@example.test"]},
+        ]
+    }
+    stub_gcloud(monkeypatch, (0, [app], b""), project_policy=(0, policy, b""))
+    assert main([*SCAN, "--json"]) == 0
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    identity = next(f for f in findings if f["rule"] == cloud_run.IDENTITY_RULE)
+    assert identity["evidence"]["broad_roles"] == ["roles/iam.securityAdmin"]
+    members = {
+        f["evidence"]["member"]: f["evidence"]["role"]
+        for f in findings
+        if f["rule"] == iam.ACCESS_RULE
+    }
+    assert members == {
+        f"serviceAccount:{OWN_ACCOUNT}": "roles/iam.securityAdmin",
+        "user:ada@example.test": "roles/resourcemanager.projectIamAdmin",
+    }
+
+    stub_gcloud(monkeypatch, (0, [app], b""), project_policy=(0, policy, b""))
+    assert main(SCAN) == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "ada@example.test Project IAM Admin needs review" in out
+    assert "Security Admin needs review" in out

@@ -8,8 +8,14 @@ from oidome.gcloud import ReadError, read
 
 KEY_RULE = "gcp.iam.user-managed-key"
 ACCESS_RULE = "gcp.iam.broad-project-role"
-# Project roles that let an account change almost anything.
-BROAD_ROLES = ("roles/owner", "roles/editor")
+# Project roles that let a member change almost anything. The last two can
+# rewrite the project's IAM policy, so their holder can grant themselves Owner.
+BROAD_ROLES = {
+    "roles/owner": "Owner",
+    "roles/editor": "Editor",
+    "roles/resourcemanager.projectIamAdmin": "Project IAM Admin",
+    "roles/iam.securityAdmin": "Security Admin",
+}
 ROLE_NAME = re.compile(
     r"(?:roles|projects/[a-z0-9.:-]+/roles|organizations/[0-9]+/roles)/[A-Za-z0-9_.]+"
 )
@@ -194,7 +200,7 @@ def add_key_roles(result, roles):
 
 
 def add_broad_members(result, roles):
-    """Add a finding for each member holding Owner or Editor on the project."""
+    """Add a finding for each member holding a broad role on the project."""
     project = result.project
     for member in sorted(roles):
         if GOOGLE_APIS_AGENT.fullmatch(member):

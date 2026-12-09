@@ -27,9 +27,9 @@ Use the **ID** column in the Google Cloud Console project picker. When gcloud re
 The scan runs four checks:
 
 - **Public services.** Cloud Run services with unrestricted ingress that anyone, or any Google account, can invoke.
-- **What a public service could do.** Public services whose runtime account has Owner or Editor on the project.
+- **What a public service could do.** Public services whose runtime account has a broad role on the project, such as Owner or Editor.
 - **Keys.** User-managed service account keys, which are downloadable files that never have to be rotated.
-- **Broad access.** Every person, group and account that holds Owner or Editor on the project.
+- **Broad access.** Every person, group and account that holds a broad role on the project: Owner, Editor, or a role that can change who has access.
 
 It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope. The [coverage plan](docs/coverage.md) lists the known gaps.
 

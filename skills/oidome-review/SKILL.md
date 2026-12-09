@@ -1,6 +1,6 @@
 ---
 name: oidome-review
-description: Review what is exposed and who has access in Google Cloud using the OIDome CLI (public Cloud Run services, their runtime accounts, service account keys, and who holds Owner or Editor), for one app, one project or all visible projects, and record the decisions the owner confirms. Use when asked to check cloud exposure, public services, service account keys, who has access or what is reachable from the internet.
+description: Review what is exposed and who has access in Google Cloud using the OIDome CLI (public Cloud Run services, their runtime accounts, service account keys, and who holds broad roles such as Owner or Editor), for one app, one project or all visible projects, and record the decisions the owner confirms. Use when asked to check cloud exposure, public services, service account keys, who has access or what is reachable from the internet.
 ---
 
 # Review cloud exposure
@@ -22,9 +22,9 @@ Exit codes: **0** the scan was complete, which does not mean nothing is exposed.
 - `coverage`: read this first. `service_accounts` counts the accounts whose keys were checked. An app scan leaves out keys and project access. `errors` lists each failed read with a `reason` and often a `debug_command` the owner can run. `api_enabled: false` means the Cloud Run API is off, so the project has no services.
 - `findings`: one per decision. Those still needing a decision come first, confirmed ones last. `intentional` says whether the owner already confirmed a finding, and `intent_reason` holds their reason. Each has a `rule`:
   - `gcp.cloud-run.unrestricted-invoker` (`info`): a service anyone on the internet can call. `info` because many are meant to be public; it still needs the owner's answer. `evidence` says why it matched. `context` holds its `urls`, `last_ready_transition_at` (usually the last deploy), last modifier, and runtime account with its project roles.
-  - `gcp.cloud-run.public-broad-identity` (`high`): a public service whose runtime account has Owner or Editor on the project. It has the same `resource` as that service's exposure finding, so look there for the context.
-  - `gcp.iam.user-managed-key`: a downloadable service account key. `evidence` holds its account, creation date, expiry (`null` means never) and the account's project roles. `high` when those include Owner or Editor.
-  - `gcp.iam.broad-project-role`: a member holding Owner or Editor on the project. `evidence` holds the `member`, its `member_type` and the `role`. `high` when the member is public.
+  - `gcp.cloud-run.public-broad-identity` (`high`): a public service whose runtime account has a broad role on the project. Broad roles are Owner, Editor, and the two that can rewrite the project's access policy: Project IAM Admin and Security Admin. It has the same `resource` as that service's exposure finding, so look there for the context.
+  - `gcp.iam.user-managed-key`: a downloadable service account key. `evidence` holds its account, creation date, expiry (`null` means never) and the account's project roles. `high` when those include a broad role.
+  - `gcp.iam.broad-project-role`: a member holding a broad role on the project. `evidence` holds the `member`, its `member_type` and the `role`. `high` when the member is public.
 - `findings_omitted`: findings cut from a long report.
 - `intent_review.unmatched_lines`: lines of the decision file that matched no finding. Absent when every line matched.
 - With `--all-projects`, `projects` holds one report per project.
