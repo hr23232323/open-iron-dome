@@ -1358,6 +1358,154 @@ def run_request_log_cli(*paths, json_output=True):
     )
 
 
+def sensitive_request(second, path, status=200, source="192.0.2.14"):
+    from test_request_logs import row
+
+    entry = row(second)
+    entry["httpRequest"].update(
+        status=status, remoteIp=source, requestUrl="https://store.example.test" + path
+    )
+    return entry
+
+
+def test_sensitive_paths_in_overlapping_exports(tmp_path):
+    hits = [
+        sensitive_request(4, "/.env"),
+        sensitive_request(1, "/app/.env.production?private-marker"),
+        sensitive_request(3, "/%2Eenv", source="192.0.2.15"),
+        sensitive_request(2, "/.ENV"),
+        sensitive_request(5, "/wp-login.php", 302),
+    ]
+    probes = [
+        sensitive_request(i, "/.git/config", 404, f"192.0.2.{20 + i % 3}")
+        for i in reversed(range(12))
+    ]
+    misses = [
+        sensitive_request(10, path)
+        for path in ("/static/foo.env.js", "/docs/phpinfo.php.txt", "/search?q=/.env")
+    ]
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    first.write_text(json.dumps(hits[:3] + probes))
+    second.write_text(json.dumps(hits[1:] + probes + misses))
+    for paths in ((first, second), (second, first)):
+        result = run_request_log_cli(*paths)
+        human = run_request_log_cli(*paths, json_output=False)
+        assert result.returncode == human.returncode == 0
+        for output in (result, human):
+            assert not output.stderr
+            for private in (
+                "/.env",
+                "/app/",
+                "%2e",
+                "wp-login.php",
+                "/.git",
+                "foo.env",
+                "phpinfo.php",
+                "/search",
+                "private-marker",
+                "192.0.2.",
+                "store.example",
+            ):
+                assert private not in output.stdout.lower()
+        report = json.loads(result.stdout)
+        assert report["matching_sources"] == 0
+        assert report["coverage"]["usable_404s"] == 24
+        groups = report["sensitive_paths"]["groups"]
+        assert [
+            (
+                g["pattern"],
+                g["status_class"],
+                g["severity"],
+                g["requests"],
+                g["distinct_sources"],
+                g["first_event_at"],
+            )
+            for g in groups
+        ] == [
+            ("dotenv", "2xx", "high", 4, 2, "2025-01-01T12:00:01Z"),
+            ("wordpress-admin", "3xx", "info", 1, 1, "2025-01-01T12:00:05Z"),
+            ("git-metadata", "4xx", "info", 12, 3, "2025-01-01T12:00:00Z"),
+        ]
+        for phrase in (
+            "possible exposure: verify what was served",
+            "dotenv",
+            "wordpress-admin",
+            "git-metadata",
+            "12 request(s) from 3 source(s)",
+        ):
+            assert phrase in human.stdout
+
+
+def test_sensitive_paths_keep_shared_addresses_usable(tmp_path):
+    # Private Google Access can report 0.0.0.0. Other requests stay usable, and a
+    # sensitive hit still counts without a known source.
+    rows = [
+        sensitive_request(0, "/index.html", source="0.0.0.0"),
+        sensitive_request(1, "/.env", source="0.0.0.0"),
+        sensitive_request(2, "/actuator/health"),
+    ]
+    export = tmp_path / "requests.json"
+    export.write_text(json.dumps(rows))
+    result = run_request_log_cli(export)
+    assert result.returncode == 0
+    report = json.loads(result.stdout)
+    assert report["coverage"]["complete"]
+    assert [
+        (g["pattern"], g["requests"], g["distinct_sources"])
+        for g in report["sensitive_paths"]["groups"]
+    ] == [("dotenv", 1, 0)]
+
+
+@pytest.mark.parametrize("gap", ["row", "byte", "unusable"])
+def test_missing_sensitive_success_with_partial_coverage(tmp_path, gap):
+    good = sensitive_request(0, "/index.html")
+    if gap == "row":
+        data = json.dumps([good] * 2000 + [sensitive_request(1, "/.env")])
+    elif gap == "byte":
+        data = json.dumps([good]).ljust(2 * 1024 * 1024 + 1)
+    else:
+        bad = sensitive_request(1, "/.env")
+        del bad["httpRequest"]["remoteIp"]
+        data = json.dumps([good, bad])
+    export = tmp_path / "requests.json"
+    export.write_text(data)
+    result = run_request_log_cli(export)
+    human = run_request_log_cli(export, json_output=False)
+    assert result.returncode == human.returncode == 1
+    report = json.loads(result.stdout)
+    assert not report["coverage"]["complete"]
+    assert report["sensitive_paths"]["success_responses"] == "not verified"
+    assert not report["sensitive_paths"]["groups"]
+    assert "not verified" in human.stdout
+
+
+def test_sensitive_paths_show_successes_before_truncation(tmp_path):
+    paths = (
+        "/.env",
+        "/.git/config",
+        "/.aws/credentials",
+        "/wp-admin/",
+        "/phpinfo.php",
+        "/server-status",
+        "/actuator/env",
+        "/backup.tar.gz",
+    )
+    rows = [
+        sensitive_request(0, path, status) for status in (500, 200) for path in paths
+    ]
+    export = tmp_path / "requests.json"
+    export.write_text(json.dumps(rows))
+    result = run_request_log_cli(export)
+    assert result.returncode == 0
+    sensitive = json.loads(result.stdout)["sensitive_paths"]
+    groups = sensitive["groups"]
+    assert [g["severity"] for g in groups[:8]] == ["high"] * 8
+    assert groups[-1]["status_class"] == "5xx" and groups[-1]["message"] == "probe"
+    assert sensitive["omitted_groups"] == 16 - len(groups) > 0
+    human = run_request_log_cli(export, json_output=False)
+    assert f"{sensitive['omitted_groups']} additional group(s) omitted" in human.stdout
+
+
 @pytest.mark.parametrize(
     ("paths", "match_at"),
     [

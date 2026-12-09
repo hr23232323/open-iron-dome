@@ -825,6 +825,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(result))
         else:
+            sensitive = result["sensitive_paths"]
+            print(f"Sensitive-path 2xx responses: {sensitive['success_responses']}.")
+            for group in sensitive["groups"]:
+                print(
+                    f"{group['severity']} {group['pattern']} ({group['status_class']})"
+                    f" — {group['message']}. {group['requests']} request(s) from "
+                    f"{group['distinct_sources']} source(s), first at "
+                    f"{group['first_event_at']}."
+                )
+            if sensitive["omitted_groups"]:
+                print(f"{sensitive['omitted_groups']} additional group(s) omitted.")
             print(
                 f"{args.project} {args.service} — "
                 f"{result['matching_sources']} source(s) "

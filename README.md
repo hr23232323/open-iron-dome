@@ -30,7 +30,7 @@ oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/s
 ```
 
 - **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill has a script that downloads and refreshes it.
-- **`logs`** flags a source reaching eight distinct missing paths on one service within 60 seconds. It reviews up to two local request-log exports together and returns aggregate evidence.
+- **`logs`** reviews up to two local request-log exports for one service. It flags successful responses to secret and admin paths for verification, counts probes, and reports sources reaching eight distinct missing paths within 60 seconds.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
 Use **`review`** with the same scope options as `scan` to keep a private local baseline and see changes on later runs. It keeps the last complete, untruncated observation. The dependency and cloud skills show how to run it on an owner-chosen schedule. [Dependency recipe](skills/oidome-deps/SKILL.md#7-on-a-schedule) · [Cloud recipe](skills/oidome-review/SKILL.md#7-say-what-changed-since-last-time)
@@ -72,7 +72,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Access: user-managed service account keys | | | ✅ | |
 | Access: accounts and people with broad project roles | | | ✅ | |
 | Request logs: review bursts of distinct HTTP 404 paths across local exports | | | ✅ | |
-| Request logs: requests for secret and admin files, and what the app answered | | ○ | | |
+| Request logs: requests for secret and admin files, and what the app answered | | | ✅ | |
 | Request logs: private history across runs | ○ | | | |
 | Cloud Run: secrets set as plain environment values | ○ | | | |
 | Exposure: public Storage buckets | ○ | | | |

@@ -21,7 +21,7 @@ Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and 
 
 These deepen areas that already exist. They come before area 7, in this order. The long arc is in [vision.md](vision.md).
 
-1. **Requests for secret and admin files.** A stateless request-log rule for paths such as `/.env` or `/.git/config`. A success response means "verify", because many apps answer every path with their index page.
+1. **Requests for secret and admin files.** A single successful request for `/.env` falls outside the distinct-404 rule. The Alpha rule checks known sensitive paths at every response status.
 2. **Known exploitation.** Join a locally supplied CISA KEV catalog to dependency findings (see the acceptance case under Configuration and dependencies below). Exploit likelihood scores (EPSS) come after it.
 3. **Cloud Run secrets and private identity.** Secret-looking environment variables set as plain values (reported by name only), and private services that run as a broad role. Both use reads OIDome already makes.
 4. **Committed secret files.** `.env` files and service account key files tracked in a repository, reported by path only.
@@ -126,7 +126,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 - The skill installs from the head of `main` with `uvx`. There is no tagged release to pin to yet.
-- The exposure skill checks real use manually. The offline request-log rule below covers one traffic pattern.
+- The exposure skill checks real use manually. The offline request-log rules below cover 404 bursts and requests for known sensitive paths.
 - A scan cannot be limited to some checks. An agent asked only about access still gets the Cloud Run tables.
 - The key and access tables show only broad roles. An account's other roles are in the JSON.
 
@@ -147,6 +147,8 @@ For request logs, eight missing stylesheets after a deploy and eight distinct mi
 Give the factory a minimal synthetic replay of each confirmed miss or false alert. Keep separate labeled replays for release evaluation. Compare candidate and baseline on the same inputs and report any lost detections, new false alerts, runtime, and peak memory. Keep real request data local.
 
 ### Request and application logs
+
+A 404 burst alone misses isolated requests for secret and admin files. The CLI now groups requests to eight known path patterns by response class, showing at most 12 groups with successes first. Other filenames fall outside this rule. Even a 2xx needs verification because the app may have returned its index page. Incomplete exports leave a missing success unverified. Only the Spring actuator endpoints that expose configuration or memory (`env`, `heapdump`, `configprops`, `threaddump`) count, because `/actuator/health` is meant to answer. A sensitive request whose address is unusable, such as the shared `0.0.0.0` from Private Google Access, still counts but adds no distinct source. Other rows with such an address stay usable.
 
 In an embedded Python agent, the standard URL parser's shared cache retained a synthetic request URL after review. The log rule now calls the uncached parser, and a regression test checks the host application's cache before and after review.
 

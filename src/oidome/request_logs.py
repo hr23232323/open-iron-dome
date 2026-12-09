@@ -8,7 +8,7 @@ import os
 import re
 import stat
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -23,6 +23,27 @@ _split_request_url = getattr(urlsplit, "__wrapped__", urlsplit)
 JSON_SPACE = re.compile(r"[ \t\r\n]*")
 PATH_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})?")
 UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+MAX_SENSITIVE_GROUPS = 12
+SENSITIVE_PATTERNS = {
+    name: re.compile(rf"/(?:{pattern})(?=/|$)", re.ASCII | re.IGNORECASE)
+    for name, pattern in {
+        "dotenv": r"\.env(?:\.[a-z0-9_-]+)*",
+        "git-metadata": r"\.git",
+        "cloud-credentials": r"\.aws/credentials|application_default_credentials\.json",
+        "wordpress-admin": r"wp-login\.php|wp-admin",
+        "php-info": r"phpinfo\.php",
+        "server-status": r"server-status",
+        "spring-actuator": r"actuator/(?:env|heapdump|configprops|threaddump)",
+        "backup-archive": r"backup\.(?:zip|tar\.gz|sql(?:\.gz)?)",
+    }.items()
+}
+SENSITIVE_OUTCOMES = {
+    1: ("info", "informational response"),
+    2: ("high", "possible exposure: verify what was served"),
+    3: ("info", "redirect"),
+    4: ("info", "probe"),
+    5: ("info", "probe"),
+}
 
 
 def _instant(value):
@@ -87,9 +108,9 @@ def _event(row):
     status = request["status"]
     if type(status) is not int or not 100 <= status <= 599:
         raise ValueError
-    if status != 404:
-        return None
-    source = _source(request["remoteIp"])
+    # The address is checked only where a rule needs it. Private Google Access
+    # can report 0.0.0.0, which must not make every other request unusable.
+    source = request["remoteIp"]
     timestamp = row["timestamp"]
     instant = _instant(timestamp)
     url = request["requestUrl"]
@@ -101,8 +122,48 @@ def _event(row):
     path = parts.path or "/"
     if "%" in path:
         path = PATH_ESCAPE.sub(_normalize_escape, path)
-    path_digest = hashlib.blake2s(path.encode(), digest_size=16).digest()
-    return source, (instant, path_digest, timestamp)
+    return status, source, instant, timestamp, path
+
+
+def _sensitive_report(groups, complete):
+    findings = []
+    for (name, status_class), events in groups.items():
+        severity, message = SENSITIVE_OUTCOMES[status_class]
+        findings.append(
+            {
+                "pattern": name,
+                "status_class": f"{status_class}xx",
+                "severity": severity,
+                "message": message,
+                "requests": len(events),
+                "distinct_sources": len(
+                    {source for _, _, source in events if source is not None}
+                ),
+                "first_event_at": min(events, key=lambda event: event[0])[1],
+            }
+        )
+    findings.sort(
+        key=lambda f: (f["severity"] != "high", f["status_class"], f["pattern"])
+    )
+    if any(f["severity"] == "high" for f in findings):
+        success = "observed"
+    else:
+        success = "none observed in checked rows" if complete else "not verified"
+    return {
+        "success_responses": success,
+        "groups": findings[:MAX_SENSITIVE_GROUPS],
+        "omitted_groups": max(0, len(findings) - MAX_SENSITIVE_GROUPS),
+    }
+
+
+def _overlap_key(row):
+    # Use the provider's entry identity when available. For projected exports
+    # without IDs, recognize identical rows regardless of JSON field order.
+    identity = row
+    if isinstance(row.get("insertId"), str) and row["insertId"]:
+        identity = (row["timestamp"], row["insertId"])
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.blake2s(encoded, digest_size=16).digest()
 
 
 def _first_burst(events):
@@ -183,9 +244,11 @@ def analyze(path, project, region, service, *, second_path=None):
     coverage = report["coverage"]
     errors = coverage["errors"]
     groups = defaultdict(list)
+    sensitive_groups = defaultdict(list)
+    first_export_hits = Counter()
     remaining_bytes = MAX_BYTES
     paths = (path,) if second_path is None else (path, second_path)
-    for export in paths:
+    for index, export in enumerate(paths):
         remaining_rows = MAX_ROWS - coverage["rows_checked"]
         try:
             raw = _read(export, remaining_bytes)
@@ -216,17 +279,46 @@ def analyze(path, project, region, service, *, second_path=None):
                 continue
             coverage["scoped_request_rows"] += 1
             try:
-                event = _event(row)
+                status, source, instant, timestamp, request_path = _event(row)
+                if status == 404:
+                    source = _source(source)
+                    digest = hashlib.blake2s(
+                        request_path.encode(), digest_size=16
+                    ).digest()
+                    groups[source].append((instant, digest, timestamp))
+                    coverage["usable_404s"] += 1
             except (ValueError, KeyError, TypeError):
                 coverage["invalid_rows"] += 1
                 continue
-            if event is not None:
-                source, observation = event
-                groups[source].append(observation)
-                coverage["usable_404s"] += 1
+            names = [
+                name
+                for name, pattern in SENSITIVE_PATTERNS.items()
+                if pattern.search(request_path)
+            ]
+            if names and second_path is not None:
+                # Match copies across exports one for one, preserving repeated
+                # requests within either export.
+                key = _overlap_key(row)
+                if index == 0:
+                    first_export_hits[key] += 1
+                elif first_export_hits[key]:
+                    first_export_hits[key] -= 1
+                    continue
+            if names and status != 404:
+                try:
+                    source = _source(source)
+                except (ValueError, TypeError):
+                    source = None
+            for name in names:
+                sensitive_groups[name, status // 100].append(
+                    (instant, timestamp, source)
+                )
     if coverage["invalid_rows"]:
         errors.append("unusable_entries")
     coverage["complete"] = not errors
+    report["sensitive_paths"] = _sensitive_report(
+        sensitive_groups, coverage["complete"]
+    )
     matches = [match for events in groups.values() if (match := _first_burst(events))]
     report["matching_sources"] = len(matches)
     if matches:
