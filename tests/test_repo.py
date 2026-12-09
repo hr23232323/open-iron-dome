@@ -570,3 +570,56 @@ def test_text_report_has_one_row_per_package_version(tmp_path, monkeypatch, caps
     # High before medium, and what was asked for directly before what was pulled in.
     assert [row[1] for row in rows] == ["1.1.0", "1.0.4", "1.2.0"]
     assert "CVE-2099-0001, GHSA-aaaa-bbbb-1000, GHSA-aaaa-bbbb-1001, " in out
+
+
+@pytest.mark.parametrize(
+    ("registry", "public"),
+    [
+        ("https://pypi.org/simple", True),
+        ("https://PYPI.ORG:443/simple/", True),
+        ("https://pypi.org.example.test/simple", False),
+        ("https://pypi.org@mirror.example.test/simple", False),
+        ("https://pypi.org:444/simple", False),
+        ("https://pypi.org/other", False),
+        ("../local-index", False),
+        (12, False),
+    ],
+)
+def test_uv_matches_only_a_recognized_public_index(tmp_path, capsys, registry, public):
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname = "demo-web"\nversion = "4.0.1"\n'
+        f"source = {{ registry = {json.dumps(registry)} }}\n"
+    )
+    report = scan(tmp_path, capsys, expect=0 if public else 1)
+    assert len(report["findings"]) == int(public)
+    assert report["coverage"]["packages"] == int(public)
+    if not public:
+        [error] = report["coverage"]["errors"]
+        assert error["resource"] == "uv.lock" and "PyPI" in error["reason"]
+
+
+def test_private_uv_copy_does_not_hide_public_malware_match(tmp_path, capsys):
+    repo = tmp_path / "example"
+    repo.mkdir()
+    records = tmp_path / "advisories"
+    records.mkdir()
+    advisory(
+        records,
+        "MAL-2099-4321",
+        "PyPI",
+        "demo",
+        [{"introduced": "0"}],
+        modified="2099-01-15T00:00:00Z",
+    )
+    entry = (
+        '[[package]]\nname = "demo"\nversion = "1.0"\nsource = {{registry = "{}"}}\n'
+    )
+    lock = repo / "uv.lock"
+    private = entry.format("https://internal.example.test/simple")
+    lock.write_text(private)
+    assert not scan(repo, capsys, records, expect=1)["findings"]
+    lock.write_text(private + entry.format("https://pypi.org/simple"))
+    report = scan(repo, capsys, records, expect=1)
+    [finding] = report["findings"]
+    assert finding["rule"] == MALICIOUS and finding["evidence"]["package"] == "demo"
+    assert report["coverage"]["packages"] == 1

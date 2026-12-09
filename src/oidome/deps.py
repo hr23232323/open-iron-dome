@@ -19,6 +19,7 @@ PARENT_LIMIT = 5
 UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._/@+-]")
 NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+")
 PYPI_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+PYPI_INDEX = re.compile(r"(?ai:https://pypi\.org)(?::443)?/simple/?")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+!_-]{0,99}")
 PINNED = re.compile(
     r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([A-Za-z0-9.+!_-]+)"
@@ -31,6 +32,7 @@ NOT_CHECKED = {
     "unpinned": "{} requirements are not pinned to an exact version, "
     "so they were not checked.",
     "included": "{} lines include another file, which was not read.",
+    "unverified_index": "{} entries have an unverified PyPI index and were skipped.",
 }
 # Lockfiles OIDome recognizes but cannot read yet. Naming them keeps coverage honest.
 UNSUPPORTED = frozenset(
@@ -156,6 +158,10 @@ def _uv(data):
             continue
         if not isinstance(source, dict) or "registry" not in source:
             yield None
+            continue
+        registry = source["registry"]
+        if not isinstance(registry, str) or not PYPI_INDEX.fullmatch(registry):
+            yield "unverified_index"
             continue
         name = package.get("name")
         known = pypi_name(name) if isinstance(name, str) else None

@@ -1026,3 +1026,41 @@ runpy.run_module("oidome", run_name="__main__")
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["status"] == "baseline"
+
+
+def test_uv_index_change_preserves_review_until_public_identity_is_verified(tmp_path):
+    repo = copy_repo("api", tmp_path)
+    state = tmp_path / "state"
+    baseline = repo_review(repo, state, "--json")
+    assert baseline.returncode == 0
+    finding = next(
+        f["id"]
+        for f in json.loads(baseline.stdout)["report"]["findings"]
+        if f["evidence"]["package"] == "demo-web"
+    )
+    (saved,) = state.glob("*.json")
+    original = saved.read_bytes()
+    lock = repo / "uv.lock"
+    public = lock.read_text()
+    old = 'version = "4.0.1"\nsource = { registry = "https://pypi.org/simple" }'
+    custom = old.replace("pypi.org", "mirror.example.test")
+    assert old in public
+    lock.write_text(public.replace(old, custom))
+    partial = repo_review(repo, state, "--json")
+    assert partial.returncode == 1
+    result = json.loads(partial.stdout)
+    assert result["status"] == "incomplete"
+    assert [f["evidence"]["package"] for f in result["report"]["findings"]] == [
+        "urlkit"
+    ]
+    assert [f["id"] for f in result["diff"]["not_verified"]] == [finding]
+    assert not result["diff"]["resolved_findings"]
+    assert "mirror.example.test" not in partial.stdout + partial.stderr
+    assert saved.read_bytes() == original
+
+    lock.write_text(public.replace('version = "4.0.1"', 'version = "4.0.2"'))
+    recovered = repo_review(repo, state, "--json")
+    assert recovered.returncode == 0
+    assert [
+        f["id"] for f in json.loads(recovered.stdout)["diff"]["resolved_findings"]
+    ] == [finding]
