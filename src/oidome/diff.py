@@ -273,6 +273,17 @@ def _gap(finding, project, exact_scope):
     return None
 
 
+def _kev_status(finding):
+    evidence = finding.get("evidence")
+    if finding["rule"] in advisories.RULES and isinstance(evidence, dict):
+        exploitation = evidence.get("exploitation")
+        if isinstance(exploitation, dict):
+            status = exploitation.get("status")
+            if status in ("known", "not_listed"):
+                return status
+    return None
+
+
 def _public_audience(finding):
     """Return a known audience for a Cloud Run exposure finding."""
     if finding["rule"] != cloud_run.RULE:
@@ -333,6 +344,9 @@ def compare(old, new, *, exact_scope=False):
         new_audience = _public_audience(finding)
         if old_audience and new_audience and old_audience != new_audience:
             changes["audience"] = {"old": old_audience, "new": new_audience}
+        old_status, new_status = _kev_status(before), _kev_status(finding)
+        if old_status and new_status and old_status != new_status:
+            changes["exploitation"] = {"old": old_status, "new": new_status}
         if changes:
             changed.append(_entry(finding, project, changes=changes))
         else:

@@ -9,6 +9,7 @@ import re
 import zipfile
 from pathlib import Path
 
+from oidome import kev
 from oidome.deps import VERSION, pypi_name
 
 VULNERABLE_RULE = "repo.deps.known-vulnerability"
@@ -186,6 +187,8 @@ def _records(path, ecosystems):
         yield from _zipped(path)
         return
     for file in sorted(path.rglob("*.json")):
+        if file.name == kev.FILENAME:
+            continue
         small = file.stat().st_size <= RECORD_SIZE_LIMIT
         yield file.read_bytes() if small else None
     for file in sorted(path.glob("*.zip")):
@@ -269,7 +272,7 @@ def _name_for(ids):
     return min(ids)
 
 
-def match(packages, records):
+def match(packages, records, kev_index=None):
     """Return (findings, records that could not be evaluated).
 
     Databases republish each other's advisories under their own IDs. Records that
@@ -350,6 +353,9 @@ def match(packages, records):
                         "required_by": package["required_by"],
                         "advisory": advisory,
                         "advisories": sorted(group["ids"]),
+                        "exploitation": kev.exploitation(
+                            group["ids"], malicious, kev_index
+                        ),
                         "summary": next(
                             filter(
                                 None,

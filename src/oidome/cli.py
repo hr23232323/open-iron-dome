@@ -5,7 +5,8 @@ import re
 import shutil
 import sys
 import textwrap
-from itertools import zip_longest
+from collections import defaultdict
+from itertools import product, zip_longest
 from pathlib import Path
 
 from oidome import (
@@ -53,8 +54,8 @@ def _add_repo_options(parser, scope):
         type=int,
         default=scanner.ADVISORY_AGE_LIMIT,
         metavar="DAYS",
-        help="With --repo: coverage is incomplete when the newest advisory record "
-        "is older than this. Default: %(default)s.",
+        help="With --repo: maximum age of advisory data and the KEV catalog, in days. "
+        "Default: %(default)s.",
     )
 
 
@@ -412,11 +413,8 @@ def _print_report(report, hint=True, access=True):
     _print_diagnostics(report)
 
 
-def _print_packages(findings, color, malicious):
+def _print_packages(groups, color, malicious, known):
     """One row per package version, however many advisories name it."""
-    groups = {}
-    for finding in findings:
-        groups.setdefault(finding["resource"], []).append(finding)
 
     def urgency(group):
         """Worst first, then what ships before what is only used in development."""
@@ -425,9 +423,10 @@ def _print_packages(findings, color, malicious):
         return (worst, evidence["dev"] is True, evidence["direct"] is False)
 
     rows, details = [], []
-    for group in sorted(groups.values(), key=urgency):
+    for group in sorted(groups, key=urgency):
         evidence = group[0]["evidence"]
-        row = [evidence["package"], evidence["version"]]
+        package = evidence["package"] + (" [KEV]" if known else "")
+        row = [package, evidence["version"]]
         if not malicious:
             ecosystem = evidence["ecosystem"]
             # Each advisory names its own first fixed version. The highest clears all.
@@ -476,19 +475,37 @@ def _print_repo(report, hint=REVIEW_HINT):
     status = coverage["status"]
     label = _tint(f"Coverage {status}", "32" if status == "complete" else "33", color)
     print(f"{label} ({count})")
+    kev = coverage["kev"]
+    if "released" in kev:
+        print(f"KEV catalog released {kev['released']}")
+    if "note" in kev:
+        print(kev["note"])
     findings = report["findings"]
-    malicious = [item for item in findings if item["rule"] == advisories.MALICIOUS_RULE]
-    vulnerable = [
-        item for item in findings if item["rule"] == advisories.VULNERABLE_RULE
-    ]
-    if malicious:
-        print(f"\nKnown-malicious package versions: {len(malicious)}")
-        print("Remove these now and rotate every secret they could have read.\n")
-        _print_packages(malicious, color, True)
-    if vulnerable:
-        count = len({item["resource"] for item in vulnerable})
-        print(f"\nPackage versions with a published vulnerability: {count}\n")
-        _print_packages(vulnerable, color, False)
+    # Keep all advisories for a package row together when any one is in KEV.
+    packages = defaultdict(list)
+    for finding in findings:
+        packages[(finding["rule"], finding["resource"])].append(finding)
+    sections = defaultdict(list)
+    for (rule, _), group in packages.items():
+        known = any(
+            item["evidence"]["exploitation"]["status"] == "known" for item in group
+        )
+        sections[(known, rule)].append(group)
+    for known, rule in product((True, False), advisories.RULES):
+        if not (groups := sections.get((known, rule))):
+            continue
+        malicious = rule == advisories.MALICIOUS_RULE
+        if malicious:
+            print(f"\nKnown-malicious package versions: {len(groups)}")
+            print("Remove these now and rotate every secret they could have read.\n")
+        else:
+            title = (
+                "Package versions with a known-exploited vulnerability"
+                if known
+                else "Package versions with a published vulnerability"
+            )
+            print(f"\n{title}: {len(groups)}\n")
+        _print_packages(groups, color, malicious, known)
     if not findings and not lockfiles:
         print("No supported lockfile was found, so nothing was checked.")
     elif not findings and coverage["advisories"]["records"]:
@@ -626,6 +643,9 @@ def _diff_note(entry):
     if "audience" in changes:
         audience = changes["audience"]
         parts.append(f"audience {audience['new']}, was {audience['old']}")
+    if "exploitation" in changes:
+        status = changes["exploitation"]
+        parts.append(f"exploitation {status['new']}, was {status['old']}")
     if "intentional" in changes:
         now = changes["intentional"]["new"]
         parts.append("now intentional" if now else "no longer intentional")
@@ -713,7 +733,7 @@ def _print_diff(result):
     )
     _print_diff_group(
         "Changed",
-        "In both reports, with a different severity, audience or review decision.",
+        "Severity, audience, exploitation status or review decision changed.",
         changed,
         color,
         "Change",

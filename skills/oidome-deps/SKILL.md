@@ -13,16 +13,16 @@ The scan matches against public advisory records kept in a folder on this machin
 
 `sh refresh-advisories.sh` (it is beside this file; add `npm` or `PyPI` to fetch only what the repository uses)
 
-It downloads one zip per ecosystem from OSV.dev (npm about 225 MB, PyPI about 40 MB) and leaves alone a file it refreshed in the last 24 hours. The request names the ecosystem and nothing about the owner or their packages. Before the first download, tell the owner the size and ask.
+It downloads one zip per ecosystem from OSV.dev (npm about 225 MB, PyPI about 40 MB) and saves CISA’s public Known Exploited Vulnerabilities (KEV) catalog as `cisa-kev.json` beside the archives. Each file has the same 24-hour refresh interval. The downloads use fixed URLs and send no package names or repository details. Before the first download, tell the owner the size and ask.
 
 The owner can change two settings, as environment variables:
 
 - `OIDOME_ADVISORIES`: the folder. Default `~/.cache/oidome/advisories`.
 - `OIDOME_REFRESH_HOURS`: how old a file may be before it is downloaded again. Default 24.
 
-Without the script, download `https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip` as `npm.zip` and `.../PyPI/all.zip` as `PyPI.zip` into that folder.
+Without the script, download `https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip` as `npm.zip` and `.../PyPI/all.zip` as `PyPI.zip` into that folder. Save the public KEV feed there as `cisa-kev.json`. [CISA JSON feed](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json)
 
-If the refresh fails, scan with the old copy and tell the owner the data was not refreshed. The scan itself marks coverage incomplete when the newest record is more than 7 days old (`--max-advisory-age DAYS` changes that).
+If the refresh fails, scan with the old copy and tell the owner the data was not refreshed. The scan itself marks coverage incomplete when the newest ecosystem record or the supplied KEV catalog release is more than 7 days old (`--max-advisory-age DAYS` changes that).
 
 ## 2. Scan
 
@@ -37,7 +37,8 @@ Exit codes: **0** everything was checked, which does not mean nothing was found.
 ## 3. Read the report
 
 - **Coverage line and "Coverage details".** Say what was not checked before anything else: a lockfile format OIDome cannot read, a manifest with no lockfile, requirements not pinned to a version, or advisory data with no records for an ecosystem. Unpinned requirements cannot be checked at all, because nothing says which version is installed: tell the owner that part is unchecked and suggest a lockfile. "Advisories as of" is the age of the data, in UTC. If coverage says the data is old, refresh it and scan again.
-- **Known-malicious package versions.** These come first. The installed code may already have run. Tell the owner now: remove the version and rotate every secret it could have read.
+- **Known exploitation.** A row marked `[KEV]` has an advisory whose CVE appears in CISA’s catalog. Read `evidence.exploitation` for each advisory in the row. Lead with `known` findings and give the date CISA added the CVE (`kev_date_added`). KEV rarely lists npm or PyPI library CVEs, so most findings will be `not_listed`. This means the catalog has no record of exploitation for those IDs. The package may still be exploited. For `unknown`, explain the coverage note or error and refresh the catalog. A missing catalog alone preserves the scan’s exit code.
+- **Known-malicious package versions.** Malware without a CVE is `not_applicable` when the catalog is usable. The installed code may already have run. Tell the owner now: remove the version and rotate every secret it could have read.
 - **Package versions with a published vulnerability.** One row per package version, most urgent first. "Worst" is the highest severity among the row's advisories, so a remote code execution and a slow regular expression can both read "high": read the summaries in the saved file before ranking them. "Upgrade to" is the version that clears every advisory with a fix, taking each advisory's first fix in the installed version's own release line. It can be a major version. The line under each row names the advisories, the lockfile, whether the project asked for the package or another package pulled it in, and whether npm marks it development-only. Development-only packages still run in builds and CI.
 
 A finding means a vulnerable version is installed. It does not mean the project uses the vulnerable part. Say so, and do not claim the project is exploitable without reading how the package is used.
@@ -48,7 +49,7 @@ If a uv lockfile reports unchecked registry entries, tell the owner how many pac
 
 ## 4. Present and ask
 
-Lead with malware, then high severity in packages that ship, then the rest by count. Group by package: "`NAME` 1.2.3 has 8 advisories, upgrade to 1.4.0". A row that says "pulled in by NAME" is not in the project's own manifest: check whether NAME's version range already allows the fixed version (then refreshing the lockfile is enough) or whether NAME itself must be upgraded. The report does not say which.
+Lead with known exploitation, then malware, then high severity in packages that ship. Summarize the rest by count. Group by package: "`NAME` 1.2.3 has 8 advisories, upgrade to 1.4.0". A row that says "pulled in by NAME" is not in the project's own manifest: check whether NAME's version range already allows the fixed version (then refreshing the lockfile is enough) or whether NAME itself must be upgraded. The report does not say which.
 
 Offer to make the upgrades. Do not run them unasked. For anything the owner will not fix now, ask: "Do you accept `NAME` VERSION with ADVISORY for now? Give me a one-line reason to record."
 
@@ -80,7 +81,7 @@ Have the scheduler capture stdout, stderr and exit status privately. Set up the 
 
 - `baseline` (exit 0) — summarize existing findings and coverage from `report`.
 - `unchanged` (exit 0) — stay quiet.
-- `changed` (exit 0) — report additions, confirmed resolutions, and severity or intent changes from `diff`.
+- `changed` (exit 0) — report additions, confirmed resolutions, and severity or intent changes from `diff`. For `changes.exploitation`, name the dependency and explain whether CISA added or removed its CVE.
 - `incomplete` (exit 1) — report gaps and any unverified resolutions from `report` and `diff`. The previous baseline stays in place.
 - Exit 2 — surface the argument or state error from stderr. Retry a lock conflict after the active review finishes.
 

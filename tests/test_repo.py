@@ -72,6 +72,7 @@ def test_npm_lockfile_findings(tmp_path, monkeypatch, capsys):
         ],
         "packages": 6,
         "advisories": {"records": 8, "newest": "2099-01-15T00:00:00Z"},
+        "kev": {"note": "No KEV catalog was supplied. Exploitation is unknown."},
         "errors": [],
         "errors_omitted": 0,
     }
@@ -90,6 +91,7 @@ def test_npm_lockfile_findings(tmp_path, monkeypatch, capsys):
         "required_by": ["demo-http"],
         "advisory": "CVE-2099-0001",
         "advisories": ["CVE-2099-0001", "GHSA-aaaa-bbbb-0001"],
+        "exploitation": {"status": "unknown"},
         "summary": "left-padder pads forever on crafted input",
         "fixed_in": ["1.1.1"],
     }

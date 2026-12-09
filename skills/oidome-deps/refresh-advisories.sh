@@ -1,8 +1,8 @@
 #!/bin/sh
 # Download the public advisory data that `oidome scan --repo` reads.
 #
-# It fetches one zip per ecosystem from OSV.dev's public bucket. The request
-# names the ecosystem and says nothing about you or your packages.
+# Fetch OSV ecosystem archives and the public CISA KEV catalog. Neither
+# request identifies the repository or its packages.
 #
 #   sh refresh-advisories.sh [ECOSYSTEM...]    # npm, PyPI or both (the default)
 #
@@ -33,22 +33,27 @@ for ecosystem in "$@"; do
 done
 
 mkdir -p "$folder"
-for ecosystem in "$@"; do
-  file="$folder/$ecosystem.zip"
+refresh() {
+  file="$folder/$1"
+  url="$2"
   # Zero hours means always download. find treats "-mmin -0" differently by system.
   if [ "$hours" -gt 0 ] && [ -f "$file" ] &&
     [ -n "$(find "$file" -mmin "-$((hours * 60))")" ]; then
-    echo "$ecosystem: refreshed in the last $hours hours, left alone"
-    continue
+    echo "$1: refreshed in the last $hours hours, left alone"
+    return 0
   fi
-  echo "$ecosystem: downloading"
+  echo "$1: downloading"
   # Download beside the old copy, so a failed download leaves the old one in place.
   if ! curl --fail --silent --show-error --location --retry 3 \
-    --output "$file.part" "$source/$ecosystem/all.zip"; then
+    --output "$file.part" "$url"; then
     rm -f "$file.part"
-    echo "$ecosystem: download failed, the old copy (if any) is unchanged" >&2
+    echo "$1: download failed, the old copy (if any) is unchanged" >&2
     exit 1
   fi
   mv "$file.part" "$file"
+}
+for ecosystem in "$@"; do
+  refresh "$ecosystem.zip" "$source/$ecosystem/all.zip"
 done
+refresh cisa-kev.json "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 echo "Advisory data is in $folder"

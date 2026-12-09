@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
-from oidome import advisories, cloud_run, deps, iam
+from oidome import advisories, cloud_run, deps, iam, kev
 from oidome.gcloud import ReadError
 from oidome.gcloud import read as _read
 
@@ -57,7 +57,7 @@ class Scan:
         }
 
     def report(self):
-        findings = _sorted(self.findings)
+        findings = sorted(self.findings, key=_priority)
         return {
             "schema_version": 2,
             "scanned_at": _now(),
@@ -123,16 +123,9 @@ def _collect(project, progress, services_requested=()):
     return result
 
 
-def _sorted(findings):
-    """Put what still needs a decision first, and the most severe of those first."""
-    return sorted(
-        findings,
-        key=lambda item: (
-            item["intentional"],
-            SEVERITIES.index(item["severity"]),
-            item["id"],
-        ),
-    )
+def _priority(item):
+    """Put what still needs a decision first, then sort by severity."""
+    return item["intentional"], SEVERITIES.index(item["severity"]), item["id"]
 
 
 def _review(findings, intentional_ids, reasons=None):
@@ -298,7 +291,8 @@ def scan_repo(
             )
     except (OSError, zipfile.BadZipFile):
         errors.append({"resource": "advisory data", "reason": "It could not be read."})
-    findings, unknown = advisories.match(packages, records)
+    kev_index, kev_coverage = kev.load(advisory_data, max_advisory_age, errors)
+    findings, unknown = advisories.match(packages, records, kev_index)
     for advisory in unknown:
         errors.append(
             {
@@ -312,7 +306,12 @@ def scan_repo(
         if key.startswith(REPO_PREFIX)
     }
     matched = _review(findings, frozenset(lines.values()), intent_reasons)
-    findings = _sorted(findings)
+    findings.sort(
+        key=lambda item: (
+            item["evidence"]["exploitation"]["status"] != "known",
+            _priority(item),
+        )
+    )
     name = root.resolve().name
     report = {
         "schema_version": 2,
@@ -324,6 +323,7 @@ def scan_repo(
             "lockfiles": lockfiles,
             "packages": len(packages),
             "advisories": {"records": total, "newest": newest},
+            "kev": kev_coverage,
             "errors": errors[:REPORT_LIMIT],
             "errors_omitted": max(0, len(errors) - REPORT_LIMIT),
         },

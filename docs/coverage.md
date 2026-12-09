@@ -22,7 +22,7 @@ Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and 
 These deepen areas that already exist. They come before area 7, in this order. The long arc is in [vision.md](vision.md).
 
 1. **Requests for secret and admin files.** A single successful request for `/.env` falls outside the distinct-404 rule. The Alpha rule checks known sensitive paths at every response status.
-2. **Known exploitation.** Join a locally supplied CISA KEV catalog to dependency findings (see the acceptance case under Configuration and dependencies below). Exploit likelihood scores (EPSS) come after it.
+2. **Known exploitation.** Available in Alpha. Repository scans prioritize exact CVE and alias matches in a local CISA KEV catalog. Review reports changes in catalog membership. The acceptance case below is covered by synthetic CLI tests. Exploit likelihood scores (EPSS) are still pending.
 3. **Cloud Run secrets and private identity.** Secret-looking environment variables set as plain values (reported by name only), and private services that run as a broad role. Both use reads OIDome already makes.
 4. **Committed secret files.** `.env` files and service account key files tracked in a repository, reported by path only.
 
@@ -114,7 +114,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - GitHub Actions, container images and install scripts are not checked.
 - Lockfiles in hidden folders and in `venv` folders are skipped without a note.
 - Advisory data counts as covering an ecosystem when it holds any record for it, even one.
-- No signal yet for how urgent an advisory is, such as known exploitation.
+- KEV rarely lists npm or PyPI library CVEs. Most findings are `not_listed`, which only means the catalog has no recorded exploitation for their IDs. Exploitation elsewhere is still possible.
 
 ### Tests
 

@@ -10,14 +10,17 @@ import fcntl
 import itertools
 import json
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import zipfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fake_cloud import FakeCloud
-from test_repo import ADVISORIES, copy_repo, edit_lock
+from test_repo import ADVISORIES, advisory, copy_repo, edit_lock
 
 from oidome import gcloud, scanner
 
@@ -1719,3 +1722,182 @@ def test_log_syntax_error_beyond_row_limit_does_not_confirm_burst(tmp_path):
     assert report["coverage"]["errors"] == ["invalid_export"]
     assert report["coverage"]["rows_checked"] == 0
     assert report["matching_sources"] == 0
+
+
+@pytest.fixture
+def kev_project(tmp_path):
+    repo = copy_repo("kev-shop", tmp_path)
+    data = tmp_path / "advisories"
+    data.mkdir()
+    shutil.copy(ADVISORIES / "kev/cisa-kev.json", data)
+    for name, primary, severity, fields in (
+        ("demo-direct", "CVE-2099-0102", "LOW", {}),
+        ("demo-alias", "GHSA-aaaa-1111-0001", "LOW", {"aliases": ["CVE-2099-0001"]}),
+        ("demo-unlisted", "CVE-2099-0103", "HIGH", {"related": ["CVE-2099-0001"]}),
+        ("demo-malware", "MAL-2099-0104", "HIGH", {}),
+    ):
+        advisory(
+            data,
+            primary,
+            "PyPI",
+            name,
+            [{"introduced": "0"}, {"fixed": "2.0"}],
+            modified="2099-01-15T00:00:00Z",
+            database_specific={"severity": severity},
+            **fields,
+        )
+    return repo, data
+
+
+def cli_output(cwd, *args, code=0):
+    cli = Path(sys.executable).with_name("oidome")
+    proc = subprocess.run(
+        [cli, *args], cwd=cwd, capture_output=True, text=True, timeout=30
+    )
+    assert proc.returncode == code, proc.stderr + proc.stdout
+    return proc.stdout
+
+
+def kev_scan(repo, data, *args, code=0):
+    return json.loads(
+        cli_output(
+            repo,
+            "scan",
+            "--repo",
+            repo,
+            "--advisories",
+            data,
+            "--json",
+            *args,
+            code=code,
+        )
+    )
+
+
+def test_known_exploitation_orders_findings_without_changing_severity(kev_project):
+    repo, data = kev_project
+    report = kev_scan(repo, data)
+    assert report["coverage"]["kev"]["released"] == "2099-01-15"
+    assert report["coverage"]["advisories"]["records"] == 4
+    findings = report["findings"]
+    assert [f["severity"] for f in findings] == ["low", "low", "high", "high"]
+    assert {
+        f["evidence"]["package"]: f["evidence"]["exploitation"] for f in findings
+    } == {
+        "demo-direct": {"status": "known", "kev_date_added": "2099-01-12"},
+        "demo-alias": {"status": "known", "kev_date_added": "2099-01-10"},
+        "demo-unlisted": {"status": "not_listed"},
+        "demo-malware": {"status": "not_applicable"},
+    }
+    output = cli_output(repo, "scan", "--repo", repo, "--advisories", data)
+    for name in ("demo-direct", "demo-alias"):
+        assert output.index(name) < min(
+            output.index("demo-malware"), output.index("demo-unlisted")
+        )
+    assert output.count("[KEV]") == 2
+
+
+@pytest.mark.parametrize("problem", ["missing", "stale", "unreadable", "entries"])
+def test_unusable_catalog_explains_unknown_status(kev_project, problem):
+    repo, data = kev_project
+    path = data / "cisa-kev.json"
+    catalog = json.loads(path.read_bytes())
+    if problem == "missing":
+        path.unlink()
+    elif problem == "unreadable":
+        path.write_bytes(b"{")
+    else:
+        if problem == "stale":
+            catalog["dateReleased"] = (
+                datetime.now(UTC).date() - timedelta(days=10)
+            ).isoformat()
+        else:
+            catalog["vulnerabilities"] += [
+                {"cveID": "cve-2099-1234", "dateAdded": "2099-01-01"},
+                {"cveID": "CVE-2099-1234", "dateAdded": "2099-02-30"},
+            ]
+        path.write_text(json.dumps(catalog))
+    report = kev_scan(repo, data, code=0 if problem == "missing" else 1)
+    assert all(
+        f["evidence"]["exploitation"] == {"status": "unknown"}
+        for f in report["findings"]
+    )
+    coverage = report["coverage"]
+    if problem == "missing":
+        assert coverage["status"] == "complete" and "KEV" in coverage["kev"]["note"]
+    else:
+        assert coverage["status"] == "incomplete"
+        assert {e["resource"] for e in coverage["errors"]} == {"cisa-kev.json"}
+    if problem == "entries":
+        reasons = " ".join(e["reason"] for e in coverage["errors"])
+        assert "Entry 2" in reasons and "Entry 3" in reasons
+    if problem == "stale":
+        report = kev_scan(repo, data, "--max-advisory-age", "10")
+        assert report["findings"][0]["evidence"]["exploitation"]["status"] == "known"
+
+
+def test_review_detects_kev_listing_and_removal(kev_project, tmp_path):
+    repo, data = kev_project
+    state = tmp_path / "state"
+
+    def review():
+        return json.loads(
+            cli_output(
+                repo,
+                "review",
+                "--repo",
+                repo,
+                "--advisories",
+                data,
+                "--state-dir",
+                state,
+                "--json",
+            )
+        )
+
+    baseline = review()
+    assert baseline["status"] == "baseline"
+    [finding] = [
+        f
+        for f in baseline["report"]["findings"]
+        if f["evidence"]["package"] == "demo-unlisted"
+    ]
+    path = data / "cisa-kev.json"
+    catalog = json.loads(path.read_bytes())
+    for old, new in (("not_listed", "known"), ("known", "not_listed")):
+        if new == "known":
+            catalog["vulnerabilities"].append(
+                {"cveID": "CVE-2099-0103", "dateAdded": "2099-01-16"}
+            )
+            catalog["dateReleased"] = "2099-01-16"
+        else:
+            catalog["vulnerabilities"].pop()
+            catalog["dateReleased"] = "2099-01-17"
+        path.write_text(json.dumps(catalog))
+        result = review()
+        assert result["status"] == "changed"
+        [change] = result["diff"]["changed"]
+        assert change["id"] == finding["id"]
+        assert change["changes"] == {"exploitation": {"old": old, "new": new}}
+        assert review()["status"] == "unchanged"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_diff_requires_usable_kev_on_both_sides(kev_project, tmp_path, legacy):
+    repo, data = kev_project
+    new = tmp_path / "new.json"
+    new.write_text(json.dumps(kev_scan(repo, data)))
+    (data / "cisa-kev.json").unlink()
+    earlier = kev_scan(repo, data)
+    earlier["scanned_at"] = "2000-01-01T00:00:00Z"
+    if legacy:
+        del earlier["coverage"]["kev"]
+        for finding in earlier["findings"]:
+            del finding["evidence"]["exploitation"]
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(earlier))
+    result = json.loads(cli_output(repo, "diff", old, new, "--json"))
+    assert result["unchanged"] == 4
+    assert (
+        result["changed"] == result["new_findings"] == result["resolved_findings"] == []
+    )

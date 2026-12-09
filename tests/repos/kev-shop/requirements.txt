@@ -1,0 +1,4 @@
+demo-direct==1.0
+demo-alias==1.0
+demo-unlisted==1.0
+demo-malware==1.0

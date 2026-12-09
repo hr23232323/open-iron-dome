@@ -1,0 +1,7 @@
+{
+  "dateReleased": "2099-01-15T12:00:00.0000Z",
+  "vulnerabilities": [
+    {"cveID": "CVE-2099-0001", "dateAdded": "2099-01-10"},
+    {"cveID": "CVE-2099-0102", "dateAdded": "2099-01-12"}
+  ]
+}

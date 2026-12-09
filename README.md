@@ -29,7 +29,7 @@ oidome diff LAST_WEEK.json TODAY.json
 oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/state/oidome
 ```
 
-- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill has a script that downloads and refreshes it.
+- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill refreshes the advisory records and CISA’s Known Exploited Vulnerabilities (KEV) catalog. Matches in KEV appear first.
 - **`logs`** reviews up to two local request-log exports for one service. It flags successful responses to secret and admin paths for verification, counts probes, and reports sources reaching eight distinct missing paths within 60 seconds.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
@@ -82,7 +82,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Dependencies: agent skill downloads and refreshes public advisory data | | | ✅ | |
 | Dependencies: ask an advisory API instead of downloading (opt-in) | ○ | | | |
 | Dependencies: pnpm, Yarn and other lockfiles | ○ | | | |
-| Dependencies: urgency signals, such as known exploitation | | ○ | | |
+| Dependencies: known exploitation from CISA KEV | | | ✅ | |
 | Repository: secret files committed to Git | ○ | | | |
 | **Over time** | | | | |
 | Changes: what is new or gone between two scans | | | ✅ | |
