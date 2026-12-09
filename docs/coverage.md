@@ -119,3 +119,14 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 - An all-projects report for 27 projects with 110 findings is about 86 KB, too much for an agent to read whole, so the skill saves it with `--json-file` and reads the 17 KB text report. Each finding repeats its ID, resource and next step; dropping those would break the JSON shape.
 - Top-level `coverage.listed` and `coverage.checked` count Cloud Run services only. Service accounts are counted under `coverage.service_accounts`.
 - One project with 13 service accounts takes about 30 seconds, and 27 projects take 15 to 40. Most of that is gcloud start-up, once per read.
+
+## Next depth benchmarks
+
+These are proposed offline cases for the areas above. Each should run through the installed CLI against made-up data.
+
+| Area | What the owner needs to know | Acceptance case |
+|---|---|---|
+| Cloud Run exposure | Did a service that required a signed-in caller start accepting anonymous requests? | Change a service-level invoker grant from `allAuthenticatedUsers` to `allUsers`. Report the change against the existing finding. Reordering overlapping grants leaves the effective audience unchanged. [Cloud Run access](https://docs.cloud.google.com/run/docs/securing/managing-access) · [IAM principals](https://docs.cloud.google.com/iam/docs/principals-overview) |
+| Runtime identity | Which identity can we actually attribute to traffic during a rollout? | Split synthetic traffic between an older revision and the latest template. Report the template identity as such and mark the older identity unknown when the permitted reads cannot establish it. Any additional read needs maintainer approval. [Cloud Run traffic splitting](https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration) |
+| Dependency review | Did the owner fix a package, or did its advisory acquire a CVE alias? | Keep the lockfile fixed, then add a CVE alias to the same OSV record. A repeat review should preserve the history of the installed vulnerability. A second record linked only through `related` must remain distinct. [OSV record identity](https://ossf.github.io/osv-schema/#aliases-field) |
+| Dependency prioritization | Which installed vulnerabilities have documented exploitation in the wild? | Join a locally supplied CISA catalog to exact CVE IDs and verified aliases. Adding a matching entry should surface a priority change with its source date. Missing or unreadable catalog data should leave exploitation status unknown. Keep advisory severity separate. [CISA's KEV data](https://github.com/cisagov/kev-data) |
