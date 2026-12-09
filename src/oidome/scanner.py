@@ -255,10 +255,16 @@ def scan_repo(root, advisory_data, *, intent_lines=None, intent_reasons=None):
     wanted = {(package["ecosystem"], package["name"]) for package in packages}
     records, total, newest = [], None, None
     try:
-        records, total, unreadable, newest = advisories.load(advisory_data, wanted)
-        if total == 0:
+        records, total, unreadable, newest, covered = advisories.load(
+            advisory_data, wanted
+        )
+        # Without records for an ecosystem, "nothing found" would mean nothing.
+        for ecosystem in sorted({ecosystem for ecosystem, _ in wanted} - covered):
             errors.append(
-                {"resource": "advisory data", "reason": "It holds no records."}
+                {
+                    "resource": "advisory data",
+                    "reason": f"It holds no records for {ecosystem} packages.",
+                }
             )
         if unreadable:
             errors.append(

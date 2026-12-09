@@ -189,6 +189,33 @@ def test_advisories_can_come_from_a_zip_file(tmp_path, monkeypatch, capsys):
     assert ids(scan(copy_repo("web-shop", tmp_path), capsys, archive)) == WEB_SHOP
 
 
+def test_a_folder_of_zips_is_read_and_missing_ecosystems_are_named(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    for ecosystem in ("npm", "PyPI"):
+        with zipfile.ZipFile(data / f"{ecosystem}.zip", "w") as bundle:
+            for record in sorted(ADVISORIES.glob("*.json")):
+                if (
+                    json.loads(record.read_text())["affected"][0]["package"][
+                        "ecosystem"
+                    ]
+                    == ecosystem
+                ):
+                    bundle.write(record, record.name)
+    report = scan(copy_repo("web-shop", tmp_path), capsys, data)
+    # The PyPI zip is not opened for a repository with no Python packages.
+    assert ids(report) == WEB_SHOP and report["coverage"]["advisories"]["records"] == 3
+
+    (data / "PyPI.zip").unlink()
+    report = scan(copy_repo("api", tmp_path), capsys, data, expect=1)
+    assert [error["reason"] for error in report["coverage"]["errors"]] == [
+        "It holds no records for PyPI packages."
+    ]
+
+
 def test_recorded_decisions_apply_and_cloud_decisions_are_left_alone(
     tmp_path, monkeypatch, capsys
 ):
@@ -277,7 +304,9 @@ def test_advisory_data_problems_make_coverage_incomplete(tmp_path, monkeypatch, 
     empty.mkdir()
     report = scan(repo, capsys, empty, expect=1)
     assert report["findings"] == []
-    assert report["coverage"]["errors"][0]["reason"] == "It holds no records."
+    assert report["coverage"]["errors"][0]["reason"] == (
+        "It holds no records for PyPI packages."
+    )
 
     data = Path(shutil.copytree(ADVISORIES, tmp_path / "advisories"))
     (data / "broken.json").write_text("{")

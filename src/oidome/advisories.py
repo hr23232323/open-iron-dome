@@ -14,6 +14,7 @@ from oidome.deps import pypi_name
 VULNERABLE_RULE = "repo.deps.known-vulnerability"
 MALICIOUS_RULE = "repo.deps.malicious-package"
 RULES = (MALICIOUS_RULE, VULNERABLE_RULE)
+ECOSYSTEMS = ("npm", "PyPI")
 ADVISORY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
 SUMMARY_LIMIT = 200
 RECORD_SIZE_LIMIT = 5 * 1024 * 1024
@@ -159,29 +160,39 @@ def affects(record, ecosystem, name, version):
     return (None if unknown else False), []
 
 
-def _records(path):
-    """Yield (name, bytes) for each JSON record in a folder or zip file."""
+def _zipped(path):
+    with zipfile.ZipFile(path) as archive:
+        for info in archive.infolist():
+            if info.filename.endswith(".json") and info.file_size <= RECORD_SIZE_LIMIT:
+                yield archive.read(info)
+
+
+def _records(path, ecosystems):
+    """Yield the bytes of each JSON record in a zip file, or in a folder.
+
+    A folder may hold loose records and zip files. A zip named after an
+    ecosystem, such as npm.zip, is skipped when nothing from it is installed.
+    """
     path = Path(path)
-    if path.is_dir():
-        for file in sorted(path.rglob("*.json")):
-            if file.stat().st_size <= RECORD_SIZE_LIMIT:
-                yield file.name, file.read_bytes()
-    else:
-        with zipfile.ZipFile(path) as archive:
-            for info in archive.infolist():
-                if info.filename.endswith(".json") and (
-                    info.file_size <= RECORD_SIZE_LIMIT
-                ):
-                    yield info.filename, archive.read(info)
+    if not path.is_dir():
+        yield from _zipped(path)
+        return
+    for file in sorted(path.rglob("*.json")):
+        if file.stat().st_size <= RECORD_SIZE_LIMIT:
+            yield file.read_bytes()
+    for file in sorted(path.glob("*.zip")):
+        if file.stem not in ECOSYSTEMS or file.stem in ecosystems:
+            yield from _zipped(file)
 
 
 def load(path, wanted):
     """Read the records that mention a wanted (ecosystem, name) pair.
 
-    Returns (records, total read, unreadable count, newest modified time).
+    Returns (records, total read, unreadable count, newest modified time,
+    ecosystems the data covers).
     """
-    records, total, unreadable, newest = [], 0, 0, ""
-    for _, raw in _records(path):
+    records, total, unreadable, newest, covered = [], 0, 0, "", set()
+    for raw in _records(path, {ecosystem for ecosystem, _ in wanted}):
         total += 1
         try:
             record = json.loads(raw)
@@ -194,22 +205,24 @@ def load(path, wanted):
         modified = record.get("modified")
         if isinstance(modified, str) and re.fullmatch(r"[0-9T:.Z+-]{10,40}", modified):
             newest = max(newest, modified)
-        if record.get("withdrawn") or not ADVISORY_ID.fullmatch(record["id"]):
-            continue
         affected = record.get("affected")
         if not isinstance(affected, list):
             continue
+        usable = not record.get("withdrawn") and ADVISORY_ID.fullmatch(record["id"])
+        kept = False
         for entry in affected:
             package = entry.get("package") if isinstance(entry, dict) else None
             if not isinstance(package, dict):
                 continue
             ecosystem, name = package.get("ecosystem"), package.get("name")
+            if ecosystem in ECOSYSTEMS:
+                covered.add(ecosystem)
             if isinstance(name, str) and ecosystem == "PyPI":
                 name = pypi_name(name)
-            if (ecosystem, name) in wanted:
+            if usable and not kept and (ecosystem, name) in wanted:
                 records.append(record)
-                break
-    return records, total, unreadable, newest or None
+                kept = True
+    return records, total, unreadable, newest or None, covered
 
 
 def _clean(text):
