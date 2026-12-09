@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""A fake gcloud for OIDome's end-to-end tests. It never touches a network.
+
+It answers the read-only commands OIDome may run, from the made-up cloud in the
+JSON file named by OIDOME_FAKE_CLOUD (tests/fake_cloud.py writes that file).
+Every other command fails. When OIDOME_FAKE_LOG is set, each invocation's
+arguments are appended to that file as one JSON line.
+
+Only the --flag=value spelling is understood, and --format is not applied:
+the full JSON object is printed whatever fields were asked for.
+"""
+
+import json
+import os
+import sys
+
+# Each supported command, the flags it takes and how many names follow it.
+# Keep this equal to ALLOWED in src/oidome/gcloud.py.
+COMMANDS = {
+    ("projects", "list"): ({"filter"}, 0),
+    ("projects", "get-iam-policy"): (set(), 1),
+    ("run", "services", "list"): ({"project", "filter"}, 0),
+    ("run", "services", "get-iam-policy"): ({"project", "region"}, 1),
+    ("iam", "service-accounts", "list"): ({"project"}, 0),
+    ("iam", "service-accounts", "keys", "list"): (
+        {"project", "iam-account", "managed-by"},
+        0,
+    ),
+}
+GLOBAL_FLAGS = {"format", "verbosity", "quiet"}
+NEVER_EXPIRES = "9999-12-31T23:59:59Z"
+
+
+def stop(message, code=2):
+    sys.stderr.write(f"ERROR: (fake gcloud) {message}\n")
+    raise SystemExit(code)
+
+
+def not_found(what):
+    stop(f"NOT_FOUND: {what} is not in the fake cloud.", code=1)
+
+
+def log(argv):
+    path = os.environ.get("OIDOME_FAKE_LOG")
+    if path:
+        # One write per line, so invocations running at once cannot interleave.
+        line = (json.dumps(argv) + "\n").encode()
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.write(fd, line)
+        os.close(fd)
+
+
+def parse(argv):
+    words = [arg for arg in argv if not arg.startswith("--")]
+    flags = {}
+    for arg in argv:
+        if arg.startswith("--"):
+            name, _, value = arg[2:].partition("=")
+            flags[name] = value
+    command = next(
+        (known for known in COMMANDS if tuple(words[: len(known)]) == known), None
+    )
+    if command is None:
+        stop(f"unsupported command: {' '.join(argv)}")
+    own_flags, names = COMMANDS[command]
+    unknown = sorted(set(flags) - own_flags - GLOBAL_FLAGS)
+    if unknown:
+        stop(f"unsupported flag for {' '.join(command)}: --{unknown[0]}")
+    targets = words[len(command) :]
+    if len(targets) != names:
+        stop(f"{' '.join(command)} takes {names} name(s), got {len(targets)}.")
+    if not flags.get("format", "").startswith("json"):
+        stop("only --format=json output is supported.")
+    return command, targets, flags
+
+
+def filter_values(expression, field):
+    """Read `field=a OR field=b`, the only filter shape the scanner sends."""
+    values = set()
+    for term in expression.split(" OR "):
+        name, _, value = term.partition("=")
+        if name != field or not value:
+            stop(f"unsupported filter: {expression}")
+        values.add(value)
+    return values
+
+
+def policy_json(bindings):
+    # Like the real thing, a policy without grants has no bindings field.
+    policy = {"etag": "BwFakeEtag00=", "version": 1}
+    if bindings:
+        policy["bindings"] = bindings
+    return policy
+
+
+def service_json(number, service):
+    name, region = service["name"], service["region"]
+    urls = [
+        f"https://{name}-{number}.{region}.run.app",
+        f"https://{name}-fake0hash0-uc.a.run.app",
+    ]
+    return {
+        "apiVersion": "serving.knative.dev/v1",
+        "kind": "Service",
+        "metadata": {
+            "name": name,
+            "namespace": number,
+            "labels": {"cloud.googleapis.com/location": region},
+            "annotations": {
+                "run.googleapis.com/ingress": service["ingress"],
+                "run.googleapis.com/urls": json.dumps(urls),
+                "serving.knative.dev/lastModifier": "dev@example.test",
+            },
+        },
+        "spec": {"template": {"spec": {"serviceAccountName": service["account"]}}},
+        "status": {
+            "url": urls[1],
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "lastTransitionTime": "2025-03-01T10:00:00.000000Z",
+                }
+            ],
+        },
+    }
+
+
+def account_json(project_id, account):
+    listed = {
+        "email": account["email"],
+        "name": f"projects/{project_id}/serviceAccounts/{account['email']}",
+        "projectId": project_id,
+    }
+    # The real field is only present when it is true.
+    if account["disabled"]:
+        listed["disabled"] = True
+    return listed
+
+
+def keys_json(project_id, project, email, managed_by):
+    prefix = f"projects/{project_id}/serviceAccounts/{email}/keys/"
+    keys = []
+    if managed_by != "user":
+        # Every real account has a key that Google manages. Nobody can download
+        # it, so the scanner must leave it out by asking for user keys only.
+        keys.append(
+            {
+                "name": prefix + "5" * 40,
+                "validAfterTime": "2025-01-01T00:00:00Z",
+                "validBeforeTime": "2099-01-01T00:00:00Z",
+                "keyType": "SYSTEM_MANAGED",
+            }
+        )
+    if managed_by != "system":
+        for key in project["keys"]:
+            if key["account"] == email:
+                listed = {
+                    "name": prefix + key["id"],
+                    "validAfterTime": key["created"],
+                    "validBeforeTime": key["expires"] or NEVER_EXPIRES,
+                    "keyType": "USER_MANAGED",
+                }
+                if key["disabled"]:
+                    listed["disabled"] = True
+                keys.append(listed)
+    return keys
+
+
+def answer(cloud, command, targets, flags, project_id):
+    if command == ("projects", "list"):
+        states = None
+        if "filter" in flags:
+            states = filter_values(flags["filter"], "lifecycleState")
+        return [
+            {
+                "projectId": listed_id,
+                "name": listed_id,
+                "projectNumber": listed["number"],
+                "lifecycleState": listed["lifecycleState"],
+            }
+            for listed_id, listed in cloud["projects"].items()
+            if states is None or listed["lifecycleState"] in states
+        ]
+
+    if not project_id:
+        stop(f"{' '.join(command)} needs a project.")
+    project = cloud["projects"].get(project_id)
+    if project is None:
+        not_found(f"Project {project_id}")
+
+    if command == ("projects", "get-iam-policy"):
+        return policy_json(project["bindings"])
+
+    if command == ("run", "services", "list"):
+        names = None
+        if "filter" in flags:
+            names = filter_values(flags["filter"], "metadata.name")
+        return [
+            service_json(project["number"], service)
+            for service in project["services"]
+            if names is None or service["name"] in names
+        ]
+
+    if command == ("run", "services", "get-iam-policy"):
+        if not flags.get("region"):
+            stop("run services get-iam-policy needs --region.")
+        for service in project["services"]:
+            if (service["name"], service["region"]) == (targets[0], flags["region"]):
+                return policy_json(service["bindings"])
+        not_found(f"Service {targets[0]} in {flags['region']}")
+
+    if command == ("iam", "service-accounts", "list"):
+        return [account_json(project_id, account) for account in project["accounts"]]
+
+    # What is left is `iam service-accounts keys list`.
+    email = flags.get("iam-account")
+    if not email:
+        stop("iam service-accounts keys list needs --iam-account.")
+    if email not in [account["email"] for account in project["accounts"]]:
+        not_found(f"Service account {email}")
+    return keys_json(project_id, project, email, flags.get("managed-by"))
+
+
+def main(argv):
+    log(argv)
+    command, targets, flags = parse(argv)
+    path = os.environ.get("OIDOME_FAKE_CLOUD")
+    if not path:
+        stop("set OIDOME_FAKE_CLOUD to the fake cloud's JSON file.")
+    with open(path, encoding="utf-8") as file:
+        cloud = json.load(file)
+
+    if command == ("projects", "get-iam-policy"):
+        project_id = targets[0]
+    else:
+        project_id = flags.get("project")
+    # The one thing a read names besides its project: a service or an account.
+    target = targets[0] if command[0] == "run" and targets else flags.get("iam-account")
+
+    # A fault scripts what gcloud prints on stderr for the reads it matches. A
+    # fault with a non-zero exit fails the read. Exit 0 is a warning: the read
+    # still answers.
+    for fault in cloud["faults"]:
+        wanted = tuple(fault["command"])
+        if (
+            command[: len(wanted)] == wanted
+            and fault["project"] in (None, project_id)
+            and fault["target"] in (None, target)
+        ):
+            sys.stderr.write(fault["stderr"])
+            if fault["exit"]:
+                return fault["exit"]
+            break
+
+    json.dump(answer(cloud, command, targets, flags, project_id), sys.stdout, indent=2)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
