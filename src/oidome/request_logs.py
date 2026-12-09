@@ -1,4 +1,4 @@
-"""Review a bounded, local Cloud Run request-log export."""
+"""Review a bounded, local Cloud Run request-log exports."""
 
 import calendar
 import hashlib
@@ -96,10 +96,10 @@ def _first_burst(events):
     return None
 
 
-def _read(path):
+def _read(path, remaining_bytes):
     # Avoid blocking on an accidentally selected device or named pipe.
     if str(path) == "-":
-        return sys.stdin.buffer.read(MAX_BYTES + 1)
+        return sys.stdin.buffer.read(remaining_bytes + 1)
 
     def nonblocking(name, flags):
         return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
@@ -107,10 +107,10 @@ def _read(path):
     with open(path, "rb", opener=nonblocking) as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise OSError
-        return stream.read(MAX_BYTES + 1)
+        return stream.read(remaining_bytes + 1)
 
 
-def analyze(path, project, region, service):
+def analyze(path, project, region, service, *, second_path=None):
     report = {
         "schema_version": 1,
         "rule": "gcp.cloud-run.distinct-404-paths",
@@ -131,35 +131,40 @@ def analyze(path, project, region, service):
     }
     coverage = report["coverage"]
     errors = coverage["errors"]
-    try:
-        raw = _read(path)
-        if len(raw) > MAX_BYTES:
-            errors.append("export_byte_limit")
-            return report
-        rows = json.loads(raw.decode("utf-8"))
-        if not isinstance(rows, list):
-            raise ValueError
-    except OSError:
-        errors.append("unreadable_export")
-        return report
-    except (ValueError, RecursionError):
-        errors.append("invalid_export")
-        return report
-
     groups = defaultdict(list)
-    if len(rows) > MAX_ROWS:
-        errors.append("export_row_limit")
-    for row in rows[:MAX_ROWS]:
-        coverage["rows_checked"] += 1
+    remaining_bytes = MAX_BYTES
+    paths = (path,) if second_path is None else (path, second_path)
+    for export in paths:
         try:
-            event = _event(row, project, region, service)
-        except (ValueError, KeyError, TypeError):
-            coverage["invalid_rows"] += 1
+            raw = _read(export, remaining_bytes)
+            if len(raw) > remaining_bytes:
+                errors.append("export_byte_limit")
+                break
+            remaining_bytes -= len(raw)
+            rows = json.loads(raw.decode("utf-8"))
+            if not isinstance(rows, list):
+                raise ValueError
+        except OSError:
+            errors.append("unreadable_export")
             continue
-        if event is not None:
-            source, observation = event
-            groups[source].append(observation)
-            coverage["usable_404s"] += 1
+        except (ValueError, RecursionError):
+            errors.append("invalid_export")
+            continue
+
+        remaining_rows = MAX_ROWS - coverage["rows_checked"]
+        if len(rows) > remaining_rows and "export_row_limit" not in errors:
+            errors.append("export_row_limit")
+        for row in rows[:remaining_rows]:
+            coverage["rows_checked"] += 1
+            try:
+                event = _event(row, project, region, service)
+            except (ValueError, KeyError, TypeError):
+                coverage["invalid_rows"] += 1
+                continue
+            if event is not None:
+                source, observation = event
+                groups[source].append(observation)
+                coverage["usable_404s"] += 1
     if coverage["invalid_rows"]:
         errors.append("unusable_entries")
     coverage["complete"] = not errors

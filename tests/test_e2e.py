@@ -1335,3 +1335,101 @@ def test_request_log_cli_reports_only_aggregate_evidence(tmp_path):
     assert result.returncode == 0
     assert "1 source(s) reached 8 distinct 404 paths" in result.stdout
     assert "2025-01-01T12:00:07Z" in result.stdout
+
+
+def run_request_log_cli(*paths):
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "oidome",
+            "logs",
+            *map(str, paths),
+            "--project",
+            "demo-shop",
+            "--service",
+            "us-central1/web",
+            "--json",
+        ],
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_request_log_cli_merges_windows_in_event_time(tmp_path, overlap):
+    from test_request_logs import row
+
+    early, late, combined = (tmp_path / name for name in ("early", "late", "combined"))
+    rows = [row(i) for i in range(8)]
+    # A second address crosses independently and appears in both exports.
+    other = [row(i) for i in range(8)]
+    for entry in other:
+        entry["httpRequest"]["remoteIp"] = "192.0.2.15"
+        entry["timestamp"] = "2025-01-01T12:00:20Z"
+    earlier = rows[:4] + other
+    later = list(reversed(rows[4:])) + other
+    if overlap:
+        later += rows[:4]
+    early.write_text(json.dumps(earlier))
+    late.write_text(json.dumps(later))
+    combined.write_text(json.dumps(earlier + later))
+    reference = run_request_log_cli(combined)
+    assert reference.returncode == 0
+    report = json.loads(reference.stdout)
+    assert report["matching_sources"] == 2
+    assert report["first_match_at"] == "2025-01-01T12:00:07Z"
+    for paths in ((early, late), (late, early)):
+        result = run_request_log_cli(*paths)
+        assert result.returncode == 0
+        assert json.loads(result.stdout) == report
+
+    late.write_text(json.dumps(earlier))
+    result = run_request_log_cli(early, late)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["matching_sources"] == 1
+
+
+@pytest.mark.parametrize("error", ["unreadable_export", "invalid_export"])
+def test_request_log_cli_retains_burst_with_bad_sibling(tmp_path, error):
+    from test_request_logs import row
+
+    good, bad = tmp_path / "good", tmp_path / "bad"
+    good.write_text(json.dumps([row(i) for i in range(8)]))
+    if error == "invalid_export":
+        bad.write_text("{")
+    for paths in ((good, bad), (bad, good)):
+        result = run_request_log_cli(*paths)
+        assert result.returncode == 1
+        report = json.loads(result.stdout)
+        assert report["matching_sources"] == 1
+        assert report["coverage"]["rows_checked"] == 8
+        assert report["coverage"]["errors"] == [error]
+
+
+@pytest.mark.parametrize("limit", ["byte", "row"])
+def test_request_log_cli_shares_input_limits(tmp_path, limit):
+    from test_request_logs import row
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    rows = [row(i) for i in range(8)]
+    if limit == "byte":
+        first.write_text(json.dumps(rows).ljust(1024 * 1024))
+        second.write_text("[]".ljust(1024 * 1024 + 1))
+        checked = 8
+    else:
+        first.write_text(json.dumps(rows + [row()] * 992))
+        second.write_text(json.dumps([row()] * 1001))
+        checked = 2000
+    result = run_request_log_cli(first, second)
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["matching_sources"] == 1
+    assert report["coverage"]["rows_checked"] == checked
+    assert report["coverage"]["errors"] == [f"export_{limit}_limit"]
+
+
+@pytest.mark.parametrize("paths", [("-", "local"), ("local", "-"), ("a", "b", "c")])
+def test_request_log_cli_rejects_unsupported_inputs(paths):
+    assert run_request_log_cli(*paths).returncode == 2

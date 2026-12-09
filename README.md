@@ -30,7 +30,7 @@ oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/s
 ```
 
 - **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill has a script that downloads and refreshes it.
-- **`logs`** flags a source reaching eight distinct missing paths on one service within 60 seconds. It reviews a local request-log export and returns aggregate evidence.
+- **`logs`** flags a source reaching eight distinct missing paths on one service within 60 seconds. It reviews up to two local request-log exports together and returns aggregate evidence.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
 Use **`review`** with the same scope options as `scan` to keep a private local baseline and see changes on later runs. It keeps the last complete, untruncated observation. The dependency and cloud skills show how to run it on an owner-chosen schedule. [Dependency recipe](skills/oidome-deps/SKILL.md#7-on-a-schedule) · [Cloud recipe](skills/oidome-review/SKILL.md#7-say-what-changed-since-last-time)
@@ -71,7 +71,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Runtime identity: what a public Cloud Run service's account can do | | | ✅ | |
 | Access: user-managed service account keys | | | ✅ | |
 | Access: accounts and people with broad project roles | | | ✅ | |
-| Request logs: review bursts of distinct HTTP 404 paths in a local export | | | ✅ | |
+| Request logs: review bursts of distinct HTTP 404 paths across local exports | | | ✅ | |
 | Exposure: public Storage buckets | ○ | | | |
 | Changes: who added a key, grant or public setting | ○ | | | |
 | **Your code** | | | | |

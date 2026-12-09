@@ -1,6 +1,6 @@
 ---
 name: oidome-logs
-description: Review a local Cloud Run request-log export for bursts of distinct missing paths. Use when an owner asks about probing or unusual 404 traffic on a service.
+description: Review up to two local Cloud Run request-log exports for bursts of distinct missing paths. Use when an owner asks about probing or unusual 404 traffic on a service.
 ---
 
 # Review request logs
@@ -9,6 +9,12 @@ Choose the owner's project, region and service. With an existing JSON array from
 
 ```sh
 oidome logs requests.json --project demo-shop --service us-central1/web --json
+```
+
+To review adjacent or overlapping intervals together, pass two finished local JSON arrays in either order. Use a single `-` when piping stdin.
+
+```sh
+oidome logs earlier.json later.json --project demo-shop --service us-central1/web --json
 ```
 
 ## Collect one window
@@ -27,11 +33,11 @@ filter=$(python3 scripts/window_query.py "$project" "$service" "$start" "$end") 
     oidome logs - --project "$project" --service "$service" --json
 ```
 
-The extra row detects overflow at 2,000 entries. A failed provider command leaves the interval unverified even if it emitted valid JSON. On a row or 2 MiB byte limit, shorten the interval and include at least 60 seconds of overlap when checking the boundary. A row limit preserves observations from the first 2,000 rows. A byte limit rejects the export before decoding it. [Logging read options](https://docs.cloud.google.com/sdk/gcloud/reference/logging/read)
+The extra row detects overflow at 2,000 entries. A failed provider command leaves the interval unverified even if it emitted valid JSON. On a row or 2 MiB byte limit, shorten the interval and include at least 60 seconds of overlap when checking the boundary. The 2,000-row and 2 MiB limits apply across both files. On overflow, review proceeds only as far as the shared limits allow, in argument order. A byte limit rejects the export that exceeded the remaining budget before decoding it. [Logging read options](https://docs.cloud.google.com/sdk/gcloud/reference/logging/read)
 
 ## Interpret the result
 
-- Report the scope, requested time window, `coverage.usable_404s`, `matching_sources` and `first_match_at`. Inspect `coverage.errors` even when a burst was observed. Exit 0 means the supplied export was processed, 1 means incomplete evidence and 2 means invalid arguments.
-- A matching address reached eight distinct URL path strings with HTTP 404 responses in a rolling 60 seconds. Query changes and repeat requests for one path count once. One address counts once per export. Counts across overlapping windows can include the same address.
-- Describe a match as possible probing. A link checker, missing assets after a deploy, or clients sharing one egress address can produce the same pattern. Ask whether the first crossing coincides with a deploy or a known crawl. An empty export establishes only that the input contained no matching rows. Exclusions, delayed delivery and upstream sampling can hide requests.
+- Report the scope, requested time window, `coverage.usable_404s`, `matching_sources` and `first_match_at`. Inspect `coverage.errors` even when a burst was observed. Exit 0 means the supplied exports were processed, 1 means incomplete evidence and 2 means invalid arguments.
+- A matching address reached eight distinct URL path strings with HTTP 404 responses in a rolling 60 seconds. Query changes and repeat requests for one path count once. One address counts once per invocation. The first crossing uses event time across both files, and duplicate observations across files cannot increase the distinct-path count. The usable 404 count describes rows, including duplicates.
+- Describe a match as possible probing. A link checker, missing assets after a deploy, or clients sharing one egress address can produce the same pattern. Ask whether the first crossing coincides with a deploy or a known crawl. An empty export establishes only that the input contained no matching rows. Coverage applies only to supplied rows. Arrival gaps, dropped rows and ingestion lag require outside evidence.
 - Keep raw request URLs, addresses, user agents and application messages local. Application sign-in failures need structured evidence from the app. The request-log rule observes HTTP responses. [Cloud Run log types](https://docs.cloud.google.com/run/docs/logging)

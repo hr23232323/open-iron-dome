@@ -131,13 +131,20 @@ def build_parser() -> argparse.ArgumentParser:
     repeat.add_argument("--json", action="store_true", help="Print the review as JSON.")
 
     logs = commands.add_parser(
-        "logs", help="Review a local Cloud Run request-log export."
+        "logs", help="Review local Cloud Run request-log exports."
     )
     logs.add_argument(
         "file",
         type=Path,
-        metavar="EXPORT.json",
-        help="Local JSON array, or - for stdin.",
+        metavar="FILE",
+        help="Local JSON array, or - for stdin when used alone.",
+    )
+    logs.add_argument(
+        "second_file",
+        nargs="?",
+        type=Path,
+        metavar="FILE",
+        help="Second local JSON array.",
     )
     logs.add_argument("--project", required=True)
     logs.add_argument("--service", required=True, metavar="REGION/NAME")
@@ -806,7 +813,14 @@ def main(argv: list[str] | None = None) -> int:
         scope = args.service.split("/")
         if len(scope) != 2 or not all(cloud_run.IDENTIFIER.fullmatch(x) for x in scope):
             parser.error("--service expects REGION/NAME.")
-        result = request_logs.analyze(args.file, args.project, *scope)
+        if args.second_file is not None and "-" in (
+            str(args.file),
+            str(args.second_file),
+        ):
+            parser.error("Use - for stdin only when supplying one export.")
+        result = request_logs.analyze(
+            args.file, args.project, *scope, second_path=args.second_file
+        )
         coverage = result["coverage"]
         if args.json:
             print(json.dumps(result))
