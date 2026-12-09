@@ -18,7 +18,10 @@ ECOSYSTEMS = ("npm", "PyPI")
 ADVISORY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
 SUMMARY_LIMIT = 200
 RECORD_SIZE_LIMIT = 5 * 1024 * 1024
-SEMVER = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+# Advisories sometimes write a bound as "13.0", so minor and patch may be left out.
+SEMVER = re.compile(
+    r"v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?"
+)
 PEP440 = re.compile(
     r"v?(?:(\d+)!)?(\d+(?:\.\d+)*)"
     r"(?:[-_.]?(a|b|c|rc|alpha|beta|pre|preview)[-_.]?(\d*))?"
@@ -39,6 +42,7 @@ def semver_key(version):
     if not match:
         return None
     major, minor, patch, pre = match.groups()
+    minor, patch = minor or 0, patch or 0
     if pre is None:
         # A release sorts after every pre-release of the same version.
         return (int(major), int(minor), int(patch), 1, ())

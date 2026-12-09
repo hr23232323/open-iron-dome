@@ -169,7 +169,8 @@ def test_a_new_advisory_flags_an_unchanged_lockfile(tmp_path, monkeypatch, capsy
     monkeypatch.chdir(tmp_path)
     repo = copy_repo("web-shop", tmp_path)
     data = Path(shutil.copytree(ADVISORIES, tmp_path / "advisories"))
-    events = [{"introduced": "2.0.0"}, {"fixed": "2.1.1"}, {"introduced": "3.0.0"}]
+    # Real advisories sometimes leave the patch number off a bound.
+    events = [{"introduced": "2.0"}, {"fixed": "2.1.1"}, {"introduced": "3.0.0"}]
     advisory(data, "GHSA-aaaa-bbbb-0099", "npm", "demo-http", events)
     new = f"{VULNERABLE}:package-lock.json/npm/demo-http@2.1.0/GHSA-aaaa-bbbb-0099"
     report = scan(repo, capsys, data)
