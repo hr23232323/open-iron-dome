@@ -52,21 +52,26 @@ def _source(value):
     return address.packed
 
 
-def _event(row, project, region, service):
+def _in_scope(row, project, region, service):
     name = row["logName"]
-    if not isinstance(name, str) or not name:
+    if not isinstance(name, str) or not re.fullmatch(
+        r"(?:projects|organizations|folders|billingAccounts)/[^/\s]+/logs/[^/\s]+",
+        name,
+    ):
         raise ValueError
     if name != f"projects/{project}/logs/{REQUEST_LOG}":
-        return None
+        return False
     resource = row["resource"]
     if resource["type"] != "cloud_run_revision":
         raise ValueError
     labels = resource["labels"]
     scope = (labels["project_id"], labels["location"], labels["service_name"])
-    if not all(isinstance(label, str) and label for label in scope):
+    if not all(isinstance(label, str) and label.split() == [label] for label in scope):
         raise ValueError
-    if scope != (project, region, service):
-        return None
+    return scope == (project, region, service)
+
+
+def _event(row):
     request = row["httpRequest"]
     status = request["status"]
     if type(status) is not int or not 100 <= status <= 599:
@@ -153,6 +158,9 @@ def analyze(path, project, region, service, *, second_path=None):
         "coverage": {
             "complete": False,
             "rows_checked": 0,
+            "scoped_request_rows": 0,
+            "outside_scope_rows": 0,
+            "unclassified_rows": 0,
             "usable_404s": 0,
             "invalid_rows": 0,
             "errors": [],
@@ -184,7 +192,17 @@ def analyze(path, project, region, service, *, second_path=None):
         for row in rows:
             coverage["rows_checked"] += 1
             try:
-                event = _event(row, project, region, service)
+                in_scope = _in_scope(row, project, region, service)
+            except (ValueError, KeyError, TypeError):
+                coverage["unclassified_rows"] += 1
+                coverage["invalid_rows"] += 1
+                continue
+            if not in_scope:
+                coverage["outside_scope_rows"] += 1
+                continue
+            coverage["scoped_request_rows"] += 1
+            try:
+                event = _event(row)
             except (ValueError, KeyError, TypeError):
                 coverage["invalid_rows"] += 1
                 continue

@@ -832,9 +832,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"in {result['window_seconds']} seconds."
             )
             print(
-                f"Reviewed {coverage['rows_checked']} export rows, "
-                f"including {coverage['usable_404s']} usable 404 requests."
+                f"Reviewed {coverage['rows_checked']} export rows. "
+                f"{coverage['scoped_request_rows']} scoped requests "
+                f"({coverage['usable_404s']} usable 404 requests), "
+                f"{coverage['outside_scope_rows']} outside scope, "
+                f"{coverage['unclassified_rows']} unclassified."
             )
+            if not coverage["scoped_request_rows"]:
+                print("No scoped request rows checked. Service traffic is unknown.")
             if result["first_match_at"]:
                 print(f"First threshold crossing at {result['first_match_at']}.")
             if coverage["errors"]:

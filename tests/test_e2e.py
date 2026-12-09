@@ -1337,7 +1337,7 @@ def test_request_log_cli_reports_only_aggregate_evidence(tmp_path):
     assert "2025-01-01T12:00:07Z" in result.stdout
 
 
-def run_request_log_cli(*paths):
+def run_request_log_cli(*paths, json_output=True):
     return subprocess.run(
         [
             sys.executable,
@@ -1349,12 +1349,63 @@ def run_request_log_cli(*paths):
             "demo-shop",
             "--service",
             "us-central1/web",
-            "--json",
+            *(["--json"] if json_output else []),
         ],
         text=True,
         capture_output=True,
         timeout=10,
     )
+
+
+@pytest.mark.parametrize("kind", ["empty", "foreign", "scoped"])
+def test_request_log_cli_distinguishes_zero_404_exports(tmp_path, kind):
+    from test_request_logs import row
+
+    entry = row()
+    entry["httpRequest"]["status"] = 200
+    if kind == "foreign":
+        entry["resource"]["labels"]["service_name"] = "other"
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps([] if kind == "empty" else [entry]))
+    result = run_request_log_cli(path)
+    assert result.returncode == 0
+    coverage = json.loads(result.stdout)["coverage"]
+    assert coverage["complete"]
+    assert coverage["usable_404s"] == coverage["unclassified_rows"] == 0
+    assert coverage["scoped_request_rows"] == int(kind == "scoped")
+    assert coverage["outside_scope_rows"] == int(kind == "foreign")
+    result = run_request_log_cli(path, json_output=False)
+    assert result.returncode == 0
+    assert ("Service traffic is unknown" in result.stdout) == (kind != "scoped")
+
+
+def test_request_log_cli_classifies_mixed_exports(tmp_path):
+    from test_request_logs import row
+
+    success, bad_http, foreign_project, foreign_log, bad_scope = (
+        row() for _ in range(5)
+    )
+    success["httpRequest"]["status"] = 200
+    del bad_http["httpRequest"]
+    foreign_project["logName"] = "projects/other/logs/run.googleapis.com%2Frequests"
+    foreign_log["logName"] = "projects/demo-shop/logs/run.googleapis.com%2Fstdout"
+    del bad_scope["resource"]["labels"]["location"]
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    first.write_text(json.dumps([row(), success, foreign_log]))
+    invalid_log = {"logName": "not a log name"}
+    second.write_text(json.dumps([bad_http, foreign_project, bad_scope, invalid_log]))
+    result = run_request_log_cli(first, second)
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["coverage"] == {
+        "complete": False,
+        "rows_checked": 7,
+        "scoped_request_rows": 3,
+        "outside_scope_rows": 2,
+        "unclassified_rows": 2,
+        "usable_404s": 1,
+        "invalid_rows": 3,
+        "errors": ["unusable_entries"],
+    }
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -1427,6 +1478,9 @@ def test_request_log_cli_shares_input_limits(tmp_path, limit):
     report = json.loads(result.stdout)
     assert report["matching_sources"] == 1
     assert report["coverage"]["rows_checked"] == checked
+    assert report["coverage"]["scoped_request_rows"] == checked
+    assert report["coverage"]["outside_scope_rows"] == 0
+    assert report["coverage"]["unclassified_rows"] == 0
     assert report["coverage"]["errors"] == [f"export_{limit}_limit"]
 
 

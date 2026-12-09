@@ -137,9 +137,13 @@ The CLI validates every array entry and retains at most the 2,000 rows it can ch
 
 CrowdSec uses distinct paths grouped by source and destination for a similar signal. Broken asset bundles, link checkers and shared egress can also trigger it. OIDome counts source addresses once per invocation and retains no per-client history between runs. [CrowdSec probing scenario](https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/http-probing.yaml) · [VictoriaLogs on high-cardinality fields](https://docs.victoriametrics.com/victorialogs/keyconcepts/)
 
-A scheduled agent currently receives the same zero usable 404s for two different exports: one filled with successful requests for its service, and one filled with another service’s requests. The next mock benchmark should distinguish both from an empty export and preserve attribution when a scoped request has unusable evidence.
+Zero usable 404s can come from scoped requests with other statuses, foreign rows, or an empty export. The CLI counts scoped requests, outside-scope rows, and unclassified rows separately. A scoped request with unusable evidence still counts toward scope and makes coverage incomplete. Empty and foreign exports can be processed successfully while leaving service traffic unknown.
 
-Synthetic fixtures compare adjacent and overlapping exports with a single combined export. Coverage applies only to supplied rows. Arrival gaps, rows dropped before export, and ingestion lag require outside evidence. A separate follow-up needs a fixture for an app that explicitly emits structured authentication outcomes. A missing event field should give unknown coverage. Request logs and container logs have different producers. [Cloud Run logging](https://docs.cloud.google.com/run/docs/logging)
+One catalog fixture triggered a burst for eight percent-encoded spellings of the same three-letter path. The next benchmark should group equivalent spellings of unreserved characters and preserve distinct path separators. [URI percent-encoding normalization](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.2)
+
+Synthetic fixtures compare adjacent and overlapping exports with a single combined export. Coverage applies only to supplied rows. Arrival gaps, rows dropped before export, and ingestion lag require outside evidence. Request logs and container logs have different producers. [Cloud Run logging](https://docs.cloud.google.com/run/docs/logging)
+
+For a future application-log benchmark, model authentik’s explicit `login` and `login_failed` actions. Replay a synthetic failure twice with the same event ID, add one success, then omit the action on another event. Expect one distinct failure, one success and one unknown outcome. Keep usernames and request context out of the aggregate. [authentik event schema](https://api.goauthentik.io/reference/events-events-retrieve/)
 
 ### Configuration and dependencies
 

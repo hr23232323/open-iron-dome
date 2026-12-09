@@ -129,6 +129,9 @@ def test_unusable_rows_preserve_observed_burst(tmp_path, field, value):
         "complete": False,
         "errors": ["unusable_entries"],
         "rows_checked": 11,
+        "scoped_request_rows": 9,
+        "outside_scope_rows": 0,
+        "unclassified_rows": 2,
         "usable_404s": 8,
         "invalid_rows": 3,
     }
