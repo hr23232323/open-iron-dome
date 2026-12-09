@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "fixtures": [
+    "check.py"
+  ],
+  "checks": [
+    {
+      "id": "exact",
+      "kind": "guard",
+      "intent": "Keep one burst and complete coverage at exactly 2,000 rows.",
+      "argv": [
+        "python3",
+        "{contract}/check.py",
+        "exact"
+      ],
+      "timeout": 30
+    },
+    {
+      "id": "malformed",
+      "kind": "guard",
+      "intent": "Reject the whole malformed export even when the error follows the row limit.",
+      "argv": [
+        "python3",
+        "{contract}/check.py",
+        "malformed"
+      ],
+      "timeout": 30
+    },
+    {
+      "id": "dense",
+      "kind": "goal",
+      "intent": "Keep the first burst and flag partial coverage while staying under 8 MiB on a 50,000-row export.",
+      "argv": [
+        "python3",
+        "{contract}/check.py",
+        "dense"
+      ],
+      "timeout": 30
+    }
+  ]
+}
