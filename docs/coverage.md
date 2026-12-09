@@ -129,6 +129,8 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 ### Request and application logs
 
+In an embedded Python agent, the standard URL parser's shared cache retained a synthetic request URL after review. The log rule now calls the uncached parser, and a regression test checks the host application's cache before and after review.
+
 The CLI validates every array entry and retains at most the 2,000 rows it can check. For a 1.95 MB synthetic export of 50,000 short rows, peak Python allocations fell from 16.07 MiB to 4.35 MiB on CPython 3.13. Decoding 50,000 compact rows took 22 ms locally, up from 6 ms, with allocation tracing disabled. The factory also checks the exact row limit and rejects a malformed suffix beyond that limit. [Reproduce the benchmark](../benchmarks/request-log-memory/brief.md)
 
 `oidome logs` checks up to two local exports together for eight distinct 404 paths from one reported client address within 60 seconds on one service. Synthetic tests cover query variants, interleaved clients, reversed exports and nanosecond window boundaries. Live accuracy and useful thresholds still need validation on an owner-selected service. Google documents that Private Google Access can report a shared `0.0.0.0`. [Cloud Run private networking](https://docs.cloud.google.com/run/docs/securing/private-networking)

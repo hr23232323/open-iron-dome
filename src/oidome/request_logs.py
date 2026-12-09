@@ -18,6 +18,8 @@ DISTINCT_PATHS = 8
 WINDOW_SECONDS = 60
 NANOSECONDS = 10**9
 REQUEST_LOG = "run.googleapis.com%2Frequests"
+# The stdlib's LRU can retain entire URLs across reviews in an embedded agent.
+_split_request_url = getattr(urlsplit, "__wrapped__", urlsplit)
 JSON_SPACE = re.compile(r"[ \t\r\n]*")
 
 
@@ -77,7 +79,7 @@ def _event(row, project, region, service):
     url = request["requestUrl"]
     if not isinstance(url, str) or not url or any(ord(c) < 32 for c in url):
         raise ValueError
-    parts = urlsplit(url)
+    parts = _split_request_url(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError
     path = hashlib.blake2s((parts.path or "/").encode(), digest_size=16).digest()

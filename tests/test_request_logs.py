@@ -2,6 +2,7 @@
 
 import json
 import random
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -32,6 +33,26 @@ def analyze(tmp_path, rows):
     path = tmp_path / "export.json"
     path.write_text(json.dumps(rows))
     return request_logs.analyze(path, *SCOPE)
+
+
+@pytest.mark.skipif(
+    not hasattr(urlsplit, "cache_info"),
+    reason="This runtime has no URL parser LRU cache",
+)
+def test_embedded_review_leaves_the_host_url_cache_untouched(tmp_path):
+    from oidome.cli import main
+
+    rows = [row(i) for i in range(8)]
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps(rows))
+    # Seed another caller's entry. Clearing the process-wide cache also fails.
+    urlsplit("https://host.example.test/agent-settings")
+    before = urlsplit.cache_info()
+    assert (
+        main(["logs", str(path), "--project", SCOPE[0], "--service", "us-central1/web"])
+        == 0
+    )
+    assert urlsplit.cache_info() == before
 
 
 def test_window_and_mixed_clients(tmp_path):
