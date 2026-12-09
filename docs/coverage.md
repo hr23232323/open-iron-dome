@@ -127,6 +127,14 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 ## Next depth benchmarks
 
+### What a scheduled pilot should measure
+
+The first product milestone is one owner's agent reviewing one repo and its service on a chosen schedule. It should identify the last successful check, explain a new finding, and make a missed or incomplete run visible. Replay an unchanged window, interrupt a run, and restart it. Check for duplicate notifications and for a gap incorrectly reported as quiet.
+
+For request logs, eight missing stylesheets after a deploy and eight distinct missing routes from one client both trigger the current rule in synthetic replays. Record the match as possible probing. During an owner-approved pilot, count reviewed alerts, alerts the owner would investigate, benign alerts, and undecided alerts. Track alerts per service-day alongside completed versus expected reviews and time to first report. Missed detections need independently labeled cases.
+
+Give the factory a minimal synthetic replay of each confirmed miss or false alert. Keep separate labeled replays for release evaluation. Compare candidate and baseline on the same inputs and report any lost detections, new false alerts, runtime, and peak memory. Keep real request data local.
+
 ### Request and application logs
 
 In an embedded Python agent, the standard URL parser's shared cache retained a synthetic request URL after review. The log rule now calls the uncached parser, and a regression test checks the host application's cache before and after review.
