@@ -24,13 +24,13 @@ If `oidome` is not installed, prefix the same arguments with `uvx --from git+htt
 
 It prints a short text report and saves the full JSON, which can be hundreds of kilobytes. Read the text. Look up details in the file, which has one field per line: `grep '"id".*PACKAGE' .oidome/deps.json`.
 
-Exit codes: **0** everything was checked, which does not mean nothing was found. **1** something was not checked. **2** the arguments were wrong.
+Exit codes: **0** everything was checked, which does not mean nothing was found. **1** something was not checked. **2** the arguments were wrong. `diff` uses the same codes: 1 means either scan was incomplete, so the comparison is not conclusive.
 
 ## 3. Read the report
 
-- **Coverage line and "Coverage details".** Say what was not checked before anything else: a lockfile format OIDome cannot read, a manifest with no lockfile, requirements not pinned to a version, or advisory data with no records for an ecosystem. "Advisories as of" is the age of the data.
+- **Coverage line and "Coverage details".** Say what was not checked before anything else: a lockfile format OIDome cannot read, a manifest with no lockfile, requirements not pinned to a version, or advisory data with no records for an ecosystem. Unpinned requirements cannot be checked at all, because nothing says which version is installed: tell the owner that part is unchecked and suggest a lockfile. "Advisories as of" is the age of the data, in UTC.
 - **Known-malicious package versions.** These come first. The installed code may already have run. Tell the owner now: remove the version and rotate every secret it could have read.
-- **Package versions with a published vulnerability.** One row per package version, most urgent first. "Upgrade to" is the version that clears every advisory with a fix. The line under each row names the advisories, the lockfile, whether the project asked for the package or another package pulled it in, and whether it is used only in development.
+- **Package versions with a published vulnerability.** One row per package version, most urgent first. "Worst" is the highest severity among the row's advisories, so a remote code execution and a slow regular expression can both read "high": read the summaries in the saved file before ranking them. "Upgrade to" is the version that clears every advisory with a fix, taking each advisory's first fix in the installed version's own release line. It can be a major version. The line under each row names the advisories, the lockfile, whether the project asked for the package or another package pulled it in, and whether npm marks it development-only. Development-only packages still run in builds and CI.
 
 A finding means a vulnerable version is installed. It does not mean the project uses the vulnerable part. Say so, and do not claim the project is exploitable without reading how the package is used.
 
@@ -42,7 +42,10 @@ Offer to make the upgrades. Do not run them unasked. For anything the owner will
 
 ## 5. Record what the owner accepted
 
-Add one line per accepted finding to `.oidome/intent.txt`: the full finding `id`, then ` # ` and the reason. Each advisory has its own ID, so a new advisory against the same version comes back for review. Never add a line the owner did not confirm.
+Add one line per accepted finding to `.oidome/intent.txt` in the directory where you run the scan (or pass `--intent-file PATH`): the full finding `id`, then ` # ` and the reason. Each advisory has its own ID, so a new advisory against the same version comes back for review. Never add a line the owner did not confirm.
+
+One answer often covers many findings, such as every advisory for one package version. Ask once per package or group, then build the lines from the saved report and check them before appending:
+`grep '"id".*PACKAGE@VERSION/' .oidome/deps.json | cut -d'"' -f4 | sed 's/$/ # REASON/'`
 
 ## 6. Check again
 
