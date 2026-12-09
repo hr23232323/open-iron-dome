@@ -57,6 +57,28 @@ def _add_intent_option(parser):
     )
 
 
+def _add_scan_options(parser):
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument(
+        "--project",
+        help="Google Cloud project ID (for example, my-app-prod).",
+    )
+    scope.add_argument(
+        "--all-projects",
+        action="store_true",
+        help="Check active projects visible to the signed-in gcloud account.",
+    )
+    _add_repo_options(parser, scope)
+    parser.add_argument(
+        "--service",
+        action="append",
+        default=[],
+        metavar="[REGION/]NAME",
+        help="Select a service in --project. Repeat for a multi-service app.",
+    )
+    _add_intent_option(parser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="oidome",
@@ -68,25 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan = commands.add_parser(
         "scan", help="Check exposure and access in Google Cloud."
     )
-    scope = scan.add_mutually_exclusive_group(required=True)
-    scope.add_argument(
-        "--project",
-        help="Google Cloud project ID (for example, my-app-prod).",
-    )
-    scope.add_argument(
-        "--all-projects",
-        action="store_true",
-        help="Check active projects visible to the signed-in gcloud account.",
-    )
-    _add_repo_options(scan, scope)
-    scan.add_argument(
-        "--service",
-        action="append",
-        default=[],
-        metavar="[REGION/]NAME",
-        help="Select a service in --project. Repeat for a multi-service app.",
-    )
-    _add_intent_option(scan)
+    _add_scan_options(scan)
     scan.add_argument(
         "--json", action="store_true", help="Print the scan report as JSON."
     )
@@ -111,13 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     repeat = commands.add_parser(
-        "review", help="Review one repository against its last complete scan."
+        "review", help="Review a scope against its last complete scan."
     )
-    _add_repo_options(repeat, repeat.add_mutually_exclusive_group(required=True))
-    _add_intent_option(repeat)
+    _add_scan_options(repeat)
     repeat.add_argument("--state-dir", type=Path, required=True, metavar="PATH")
     repeat.add_argument("--json", action="store_true", help="Print the review as JSON.")
-    repeat.set_defaults(project=None, service=[])
 
     return parser
 
@@ -699,15 +701,30 @@ def _run_diff(args):
     return 0 if result["conclusive"] else 1
 
 
+def _scan_scope(args, intent_lines, intent_reasons, progress=None):
+    options = {"intent_lines": intent_lines, "intent_reasons": intent_reasons}
+    if args.repo:
+        return scanner.scan_repo(
+            args.repo,
+            args.advisories,
+            max_advisory_age=args.max_advisory_age,
+            **options,
+        )
+    if args.all_projects:
+        return scanner.scan_all(progress=progress, **options)
+    return scanner.scan(
+        args.project, services=args.service, progress=progress, **options
+    )
+
+
 def _run_review(args, intent_lines, intent_reasons):
     try:
         result = review.run(
-            args.repo,
-            args.advisories,
             args.state_dir,
-            max_advisory_age=args.max_advisory_age,
-            intent_lines=intent_lines,
-            intent_reasons=intent_reasons,
+            lambda: _scan_scope(args, intent_lines, intent_reasons),
+            repo=args.repo,
+            project=args.project,
+            services=args.service,
         )
     except (review.StateError, diff.InvalidReport) as exc:
         print(f"oidome review: {exc}", file=sys.stderr)
@@ -723,15 +740,29 @@ def _run_review(args, intent_lines, intent_reasons):
             print("Review incomplete. No baseline update.")
         if comparison is not None:
             _print_diff(comparison)
+        report = result["report"]
         if status == "baseline" or (status == "incomplete" and comparison is None):
-            _print_repo(
-                result["report"], hint=REVIEW_HINT.replace(" or --json-file", "")
-            )
-        elif status == "incomplete":
-            report = result["report"]
-            if report["findings_omitted"]:
-                print(f"Additional findings omitted: {report['findings_omitted']}")
+            if args.repo:
+                _print_repo(report, hint=REVIEW_HINT.replace(" or --json-file", ""))
+            elif args.all_projects:
+                _print_all(report)
+            else:
+                _print_report(report)
+        if status == "incomplete" and comparison is not None:
             _print_diagnostics(report)
+        if status == "incomplete" and (args.all_projects or comparison is not None):
+            projects = report["projects"] if args.all_projects else [report]
+            for project in projects:
+                if project["findings_omitted"]:
+                    label = project.get("project", project.get("repo"))
+                    print(f"{label}: {project['findings_omitted']} findings omitted.")
+                if (
+                    args.all_projects
+                    and comparison is not None
+                    and project["coverage"]["errors"]
+                ):
+                    print(f"Coverage gaps in {project['project']}:")
+                    _print_diagnostics(project)
     return 1 if status == "incomplete" else 0
 
 
@@ -788,28 +819,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         progress = show_progress if interactive else None
-        if args.repo:
-            report = scanner.scan_repo(
-                args.repo,
-                args.advisories,
-                max_advisory_age=args.max_advisory_age,
-                intent_lines=intent_lines,
-                intent_reasons=intent_reasons,
-            )
-        elif args.all_projects:
-            report = scanner.scan_all(
-                progress=progress,
-                intent_lines=intent_lines,
-                intent_reasons=intent_reasons,
-            )
-        else:
-            report = scanner.scan(
-                args.project,
-                services=args.service,
-                progress=progress,
-                intent_lines=intent_lines,
-                intent_reasons=intent_reasons,
-            )
+        report = _scan_scope(args, intent_lines, intent_reasons, progress)
     finally:
         if interactive:
             print("\r\033[2K", end="", file=sys.stderr, flush=True)

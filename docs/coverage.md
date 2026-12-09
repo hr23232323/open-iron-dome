@@ -68,12 +68,13 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - Manual comparisons use reports saved by the owner or agent.
 - It says what changed, not who changed it. That needs audit logs (area 8).
 
-#### Repeat repository review
+#### Repeat review
 
-- Review history starts with the first complete, untruncated repository scan. Gaps between invocations can hide short-lived changes.
-- A partial or truncated observation leaves the previous baseline in place. Later changes are measured from the last usable scan.
-- Repository scope follows the resolved local path. Moving a checkout starts a separate history.
-- Scheduled invocation and advisory refresh are handled outside the CLI. Cloud scopes are pending for repeat review.
+- Review history starts with the first complete, untruncated scan. Gaps between invocations can hide short-lived changes.
+- An incomplete review shows observed findings and explains gaps. A finding absent from a check with missing coverage or omitted findings cannot be confirmed resolved. An all-projects review also has a gap if a previously visible project disappears from the inventory.
+- Partial or truncated observations leave the previous baseline intact and cannot establish a first baseline. Later reviews compare against the last usable scan.
+- Repository history follows the resolved local path. Project and service selections have separate histories. All-projects coverage depends on what the signed-in account can see.
+- Scheduled invocation and advisory refresh happen outside the CLI.
 
 ### 6. Dependencies
 

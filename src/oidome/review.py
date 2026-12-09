@@ -1,4 +1,4 @@
-"""Keep the last complete dependency scan for a local repository."""
+"""Keep the last complete observation for each monitored scope."""
 
 import hashlib
 import json
@@ -6,7 +6,7 @@ import os
 import stat
 import tempfile
 
-from oidome import diff, scanner
+from oidome import diff
 
 
 class StateError(ValueError):
@@ -14,30 +14,49 @@ class StateError(ValueError):
 
 
 def _trusted(report):
-    coverage = report["coverage"]
-    return (
-        coverage["status"] == "complete"
-        and coverage.get("errors") == []
-        and coverage.get("errors_omitted") == 0
-        and report["findings_omitted"] == 0
+    reports = [report]
+    if report.get("scope") == "all-projects":
+        reports.extend(report["projects"])
+    return all(
+        item["coverage"]["status"] == "complete"
+        and item["coverage"].get("errors") == []
+        and type(item["coverage"].get("errors_omitted")) is int
+        and item["coverage"]["errors_omitted"] == 0
+        and item.get("findings_omitted", 0) == 0
+        for item in reports
     )
 
 
-def _load_baseline(path):
+def _scope(report):
+    if report.get("scope") == "all-projects":
+        return ("all-projects",)
+    if "repo" in report:
+        return ("repo",)
+    return ("project", report["project"], report.get("services_requested", []))
+
+
+def _private(info, kind):
+    return (
+        info.st_uid == os.geteuid() and not info.st_mode & 0o077 and kind(info.st_mode)
+    )
+
+
+def _load_baseline(path, scope):
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+    if not _private(info, stat.S_ISREG):
         raise StateError("The baseline must be a private regular file.")
+    if not info.st_mode & stat.S_IRUSR:
+        raise StateError("Could not read the baseline report.")
     report = diff.load(path, "baseline")
     if (
-        "repo" not in report
-        or report.get("scope") == "all-projects"
+        _scope(report) != scope
         or not _trusted(report)
         or not diff.TIMESTAMP.fullmatch(str(report.get("scanned_at")))
     ):
-        raise StateError("The saved baseline is invalid.")
+        raise StateError("The saved baseline is invalid for this scope.")
     return report
 
 
@@ -58,23 +77,40 @@ def _save_baseline(path, report):
                 os.unlink(temporary)
 
 
-def run(repo, advisory_data, state_dir, **scan_options):
+def run(state_dir, observe, *, repo=None, project=None, services=()):
     try:
         import fcntl
     except ImportError:
         raise StateError("Review requires POSIX file locking.") from None
 
     try:
-        repo = repo.resolve(strict=True)
-        key = hashlib.sha256(os.fsencode(repo)).hexdigest()
+        if repo is not None:
+            scope = ("repo",)
+            # Preserve the filename used by existing repository reviews.
+            try:
+                identity = os.fsencode(repo.resolve(strict=True))
+            except RuntimeError:
+                raise StateError("Could not resolve the repository path.") from None
+        else:
+            scope = (
+                ("project", project, sorted(set(services)))
+                if project is not None
+                else ("all-projects",)
+            )
+            identity = json.dumps(scope).encode("utf-8")
+        key = hashlib.sha256(identity).hexdigest()
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        baseline = state_dir / f"repo-{key}.json"
+        if not _private(state_dir.lstat(), stat.S_ISDIR):
+            raise StateError(
+                "The review state directory must be private and owned by you."
+            )
+        baseline = state_dir / f"{scope[0]}-{key}.json"
         # Keep the lock file in place so every run locks the same inode.
-        flags = os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW
-        fd = os.open(baseline.with_suffix(".lock"), flags | os.O_NONBLOCK, 0o600)
+        flags = os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(baseline.with_suffix(".lock"), flags, 0o600)
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise StateError("The review lock must be a regular file.")
+            if not _private(os.fstat(fd), stat.S_ISREG):
+                raise StateError("The review lock must be a private regular file.")
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -82,14 +118,22 @@ def run(repo, advisory_data, state_dir, **scan_options):
                     "This scope is already being reviewed. Retry later."
                 ) from None
 
-            old = _load_baseline(baseline)
-            report = scanner.scan_repo(repo, advisory_data, **scan_options)
+            old = _load_baseline(baseline, scope)
+            report = observe()
             diff.validate(report, "current")
-            if old is not None and old["repo"] != report["repo"]:
+            if old is not None and old.get("repo") != report.get("repo"):
                 raise StateError("The saved baseline names a different repository.")
-            comparison = diff.compare(old, report) if old is not None else None
-            if not _trusted(report):
+            comparison = (
+                diff.compare(old, report, exact_scope=True) if old is not None else None
+            )
+            complete = _trusted(report) and (
+                comparison is None
+                or (comparison["conclusive"] and not comparison["projects_only_in_old"])
+            )
+            if not complete:
                 status = "incomplete"
+                if comparison is not None:
+                    comparison["conclusive"] = False
             elif comparison is None:
                 status = "baseline"
             elif any(
@@ -98,13 +142,13 @@ def run(repo, advisory_data, state_dir, **scan_options):
                     "new_findings",
                     "resolved_findings",
                     "changed",
-                    "not_verified",
+                    "projects_only_in_new",
                 )
             ):
                 status = "changed"
             else:
                 status = "unchanged"
-            if status != "incomplete":
+            if complete:
                 _save_baseline(baseline, report)
             return {
                 "status": status,
@@ -114,4 +158,4 @@ def run(repo, advisory_data, state_dir, **scan_options):
         finally:
             os.close(fd)
     except OSError:
-        raise StateError("Could not access the repository or review state.") from None
+        raise StateError("Could not access the scope or review state.") from None

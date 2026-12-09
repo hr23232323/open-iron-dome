@@ -574,11 +574,20 @@ def test_repo_review_preserves_baseline_and_separates_paths(tmp_path):
     first = repo_review(repo, state, "--json")
     assert first.returncode == 0, first.stderr
     (path,) = state.glob("*.json")
-    saved = path.read_bytes()
+
+    def upgrade(packages):
+        packages["node_modules/demo-http/node_modules/left-padder"]["version"] = "1.0.5"
+
+    edit_lock(other, upgrade)
     duplicate = repo_review(other, state, "--json")
     assert duplicate.returncode == 0, duplicate.stderr
     assert json.loads(duplicate.stdout)["status"] == "baseline"
     assert len(list(state.glob("*.json"))) == 2
+    for checkout in (repo, other):
+        repeated = repo_review(checkout, state, "--json")
+        assert repeated.returncode == 0, repeated.stderr
+        assert json.loads(repeated.stdout)["status"] == "unchanged"
+    saved = path.read_bytes()
 
     (repo / "package-lock.json").unlink()
     partial = repo_review(repo, state, "--json")
@@ -634,3 +643,181 @@ def test_repo_review_does_not_save_truncated_observation(tmp_path):
     assert result["report"]["findings_omitted"] > 0
     assert result["diff"]["resolved_findings"] == []
     assert path.read_bytes() == saved
+
+
+@pytest.mark.parametrize(
+    "fault", ["unreadable", "unknown-version", "interrupted-write"]
+)
+def test_repo_review_failed_update_preserves_state(tmp_path, fault):
+    repo = copy_repo("web-shop", tmp_path)
+    state = tmp_path / "state"
+    assert repo_review(repo, state, "--json").returncode == 0
+    (path,) = state.glob("*.json")
+    assert stat.S_IMODE(state.stat().st_mode) == 0o700
+    assert stat.S_IMODE(path.with_suffix(".lock").stat().st_mode) == 0o600
+
+    original = path.read_bytes()
+    if fault == "unreadable":
+        path.chmod(0)
+    elif fault == "unknown-version":
+        report = json.loads(path.read_bytes())
+        report["schema_version"] = 999
+        path.write_text(json.dumps(report))
+    saved = path.read_bytes() if fault != "unreadable" else None
+
+    if fault == "interrupted-write":
+
+        def upgrade(packages):
+            packages["node_modules/demo-http/node_modules/left-padder"]["version"] = (
+                "1.0.5"
+            )
+
+        edit_lock(repo, upgrade)
+        # Fail at the publication boundary after the temporary file is written.
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import runpy; from unittest.mock import patch\n"
+                "with patch('os.replace', side_effect=OSError('interrupted')):\n"
+                "    runpy.run_module('oidome', run_name='__main__')",
+                "review",
+                "--repo",
+                str(repo),
+                "--advisories",
+                str(ADVISORIES.resolve()),
+                "--state-dir",
+                str(state),
+                "--json",
+            ],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert "review state" in result.stderr
+        assert set(state.iterdir()) == {path, path.with_suffix(".lock")}
+    else:
+        result = repo_review(repo, state, "--json")
+        expected = "Could not read" if fault == "unreadable" else "schema_version"
+        assert expected in result.stderr
+    assert result.returncode == 2, result.stderr
+    if fault == "unreadable":
+        assert stat.S_IMODE(path.stat().st_mode) == 0
+        path.chmod(0o600)
+        assert path.read_bytes() == original
+        assert repo_review(repo, state, "--json").returncode == 0
+    else:
+        assert path.read_bytes() == saved
+    if fault == "interrupted-write":
+        retry = repo_review(repo, state, "--json")
+        assert retry.returncode == 0
+        assert json.loads(retry.stdout)["status"] == "changed"
+
+
+def test_cloud_review_keeps_project_service_and_inventory_scopes_separate(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    cloud.project("demo-blog").service("site", public=True)
+    state = tmp_path / "state"
+
+    def run(*scope, output=("--json",)):
+        return cloud._run(
+            [
+                sys.executable,
+                "-m",
+                "oidome",
+                "review",
+                "--state-dir",
+                str(state),
+                *scope,
+                *output,
+            ]
+        )
+
+    whole = ("--project", "demo-shop")
+    web = (*whole, "--service", "web")
+    api = (*whole, "--service", "api")
+    inventory = ("--all-projects",)
+    for scope in (whole, web, api, inventory, ("--project", "demo-blog")):
+        result = run(*scope)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["status"] == "baseline"
+    assert len(list(state.glob("*.json"))) == 5
+    saved = {file: file.read_bytes() for file in state.glob("*.json")}
+
+    shop.deny("run services get-iam-policy", "web")
+    result = run(*web)
+    assert result.returncode == 1, result.stderr
+    partial = json.loads(result.stdout)
+    assert partial["status"] == "incomplete"
+    assert partial["diff"]["not_verified"]
+    assert not partial["diff"]["resolved_findings"]
+    assert any(
+        error["resource"].endswith("/web")
+        for error in partial["report"]["coverage"]["errors"]
+    )
+    assert {file: file.read_bytes() for file in saved} == saved
+
+    cloud.faults.clear()
+    shop.make_private("web")
+    result = run(*web)
+    assert result.returncode == 0, result.stderr
+    changed_result = json.loads(result.stdout)
+    assert changed_result["status"] == "changed"
+    assert len(changed_result["diff"]["resolved_findings"]) == 2
+    assert json.loads(run(*api).stdout)["status"] == "unchanged"
+
+    del cloud.projects["demo-blog"]
+    result = run(*inventory, output=())
+    assert result.returncode == 1, result.stderr
+    assert "Projects only in the old report (1): demo-blog" in result.stdout
+    (inventory_path,) = state.glob("all-projects-*.json")
+    assert inventory_path.read_bytes() == saved[inventory_path]
+
+
+def test_overlapping_review_is_retryable(tmp_path):
+    repo = copy_repo("web-shop", tmp_path)
+    state = tmp_path / "state"
+    # Start the second CLI while the first is inside its locked observation.
+    script = """
+import runpy
+import subprocess
+import sys
+
+from oidome import scanner
+
+observe = scanner.scan_repo
+
+def overlap(*args, **kwargs):
+    retry = subprocess.run(
+        [sys.executable, "-m", "oidome", *sys.argv[1:]],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert retry.returncode == 2, retry
+    assert "Retry later" in retry.stderr, retry.stderr
+    return observe(*args, **kwargs)
+
+scanner.scan_repo = overlap
+runpy.run_module("oidome", run_name="__main__")
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            "review",
+            "--repo",
+            str(repo),
+            "--advisories",
+            str(ADVISORIES.resolve()),
+            "--state-dir",
+            str(state),
+            "--json",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "baseline"

@@ -17,7 +17,7 @@ If `oidome` is not installed, prefix the same arguments with `uvx --from git+htt
 
 Exit codes: **0** the scan was complete, which does not mean nothing is exposed. **1** coverage was incomplete. **2** the arguments were wrong.
 
-For recurring dependency review of one repository, use the [dependency skill's scheduling recipe](../oidome-deps/SKILL.md#7-on-a-schedule). Cloud reviews use saved scans and `oidome diff`.
+For recurring dependency review of one repository, use the [dependency skill's scheduling recipe](../oidome-deps/SKILL.md#7-on-a-schedule).
 
 ## 2. Read the report
 
@@ -70,9 +70,17 @@ Confirm the recorded IDs now show `intentional: true`. Check `intent_review.unma
 
 ## 7. Say what changed since last time
 
-For a repeated or scheduled review, keep each report (`--json-file .oidome/reports/DATE.json`) and compare the newest two: `oidome diff OLDER.json NEWER.json`. Lead with what is new. "Resolved" means the newer scan checked and did not find it. "Not verified" means the newer scan could not tell, because it was incomplete or narrower; never report those as fixed. Exit code 1 means the comparison is not conclusive.
+Copy this skill's folder into your agent's skills directory and install the CLI with `uv tool install git+https://github.com/hr23232323/open-iron-dome`. Ask the owner which project or services to watch and how often. Run the command once with the owner's existing local access, then show the findings and coverage before recurring runs.
 
-A scheduled scan sees only what it checks, and only at the moment it runs. Do not tell the owner that nothing else is wrong.
+```sh
+/path/to/oidome review --project PROJECT_ID \
+  --state-dir /path/to/private/oidome-state \
+  --intent-file /path/to/intent.txt --json
+```
+
+Use absolute paths. The intent file can be empty. Add `--service NAME` for each service in the agreed scope, or use `--all-projects` if the owner chose all visible projects. For cron, the owner can put the command on one line after their chosen cadence. For example, `0 9 * * *` runs daily at 9 a.m. in the scheduler's local time. Keep output and state private.
+
+On exit 0, read `report` for the baseline or `diff` for changes. Stay quiet when unchanged. On exit 1, name the coverage gaps and any findings whose resolution remains unverified. The previous baseline stays in place. On exit 2, surface the error and retry a lock conflict after the active review finishes. Scheduled reviews see only the selected checks at the time they run.
 
 ## Privacy
 

@@ -167,7 +167,7 @@ def _entry(finding, project, **ours):
     return {**kept, "project": project, **ours}
 
 
-def _gap(finding, project):
+def _gap(finding, project, exact_scope):
     """Why a project report cannot show that a finding was absent, or None.
 
     `project` is the other report's entry for the finding's project, or None
@@ -176,7 +176,7 @@ def _gap(finding, project):
     """
     if project is None:
         return "project_not_scanned"
-    if "services_requested" in project:
+    if "services_requested" in project and not exact_scope:
         # An app scan looks at only some services, and skips keys and access.
         return "app_scan"
     if finding["rule"] not in project["checks"]:
@@ -188,7 +188,7 @@ def _gap(finding, project):
     return None
 
 
-def compare(old, new):
+def compare(old, new, *, exact_scope=False):
     """Compare two validated reports. Findings are matched by ID."""
     times = [report.get("scanned_at") for report in (old, new)]
     if all(TIMESTAMP.fullmatch(str(time)) for time in times) and times[0] > times[1]:
@@ -205,7 +205,7 @@ def compare(old, new):
     for finding_id, (finding, project) in new_findings.items():
         if finding_id not in old_findings:
             # New only if the old scan covered it. Otherwise first observed.
-            reason = _gap(finding, old_projects.get(project))
+            reason = _gap(finding, old_projects.get(project), exact_scope)
             if reason:
                 added.append(
                     _entry(finding, project, first_observed=True, reason=reason)
@@ -226,7 +226,7 @@ def compare(old, new):
     for finding_id, (finding, project) in old_findings.items():
         if finding_id in new_findings:
             continue
-        reason = _gap(finding, new_projects.get(project))
+        reason = _gap(finding, new_projects.get(project), exact_scope)
         if reason:
             not_verified.append(_entry(finding, project, reason=reason))
         else:
