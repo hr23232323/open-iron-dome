@@ -342,24 +342,42 @@ def _print_report(report, hint=True, access=True):
 
 
 def _print_packages(findings, color, malicious):
-    rows, details = [], []
+    """One row per package version, however many advisories name it."""
+    groups = {}
     for finding in findings:
-        evidence = finding["evidence"]
-        row = [evidence["package"], evidence["version"], evidence["advisory"]]
+        groups.setdefault(finding["resource"], []).append(finding)
+    rows, details = [], []
+    for group in groups.values():
+        evidence = group[0]["evidence"]
+        row = [evidence["package"], evidence["version"]]
         if not malicious:
-            row += [finding["severity"], ", ".join(evidence["fixed_in"]) or "none"]
-        rows.append((*row, _review(finding)))
+            ecosystem = evidence["ecosystem"]
+            # Each advisory names its own first fixed version. The highest clears all.
+            fixes = [item["evidence"]["fixed_in"][:1] for item in group]
+            target = max(
+                (fix[0] for fix in fixes if fix),
+                key=lambda version: advisories.sort_key(ecosystem, version),
+                default="",
+            )
+            if not all(fixes):
+                target = f"{target}, some unfixed" if target else "no fix published"
+            worst = min(scanner.SEVERITIES.index(item["severity"]) for item in group)
+            row += [str(len(group)), scanner.SEVERITIES[worst], target]
+        open_count = sum(not item["intentional"] for item in group)
+        rows.append((*row, "needs review" if open_count else "intentional"))
+        names = [item["evidence"]["advisory"] for item in group]
         asked = {True: "asked for directly", False: "pulled in by another package"}
         notes = [
-            evidence["summary"],
+            ", ".join(names[:4]) + (f" and {len(names) - 4} more" if names[4:] else ""),
+            evidence["summary"] if len(group) == 1 else None,
             evidence["lockfile"],
             asked.get(evidence["direct"]),
             "development only" if evidence["dev"] else None,
         ]
         details.append(" · ".join(note for note in notes if note))
-    headers = ["Package", "Version", "Advisory"]
+    headers = ["Package", "Version"]
     if not malicious:
-        headers += ["Severity", "Fixed in"]
+        headers += ["Advisories", "Worst", "Upgrade to"]
     _print_table((*headers, "Review"), rows, details, color)
 
 
@@ -388,7 +406,8 @@ def _print_repo(report):
         print("Remove these now and rotate every secret they could have read.\n")
         _print_packages(malicious, color, True)
     if vulnerable:
-        print(f"\nVersions with a published vulnerability: {len(vulnerable)}\n")
+        count = len({item["resource"] for item in vulnerable})
+        print(f"\nPackage versions with a published vulnerability: {count}\n")
         _print_packages(vulnerable, color, False)
     if not findings and not lockfiles:
         print("No supported lockfile was found, so nothing was checked.")

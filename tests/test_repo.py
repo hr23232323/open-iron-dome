@@ -333,14 +333,15 @@ def test_text_report(tmp_path, monkeypatch, capsys):
     assert out.startswith("Dependencies · web-shop\nCoverage complete (1 lockfile, ")
     assert "6 package versions, advisories as of 2099-01-15)" in out
     assert out.index("Known-malicious package versions: 1") < out.index(
-        "Versions with a published vulnerability: 3"
+        "Package versions with a published vulnerability: 3"
     )
     flat = [line.split() for line in out.splitlines()]
-    assert ["test-runner-x", "5.4.1", "MAL-2099-0001", "needs", "review"] in flat
-    row = ["left-padder", "1.0.4", "CVE-2099-0001", "high", "1.1.1", "needs", "review"]
-    assert row in flat
+    assert ["test-runner-x", "5.4.1", "needs", "review"] in flat
+    assert ["left-padder", "1.0.4", "1", "high", "1.1.1", "needs", "review"] in flat
     joined = " ".join(out.split())
+    assert "CVE-2099-0001 · left-padder pads forever on crafted input" in joined
     assert "package-lock.json · pulled in by another package" in joined
+    assert "MAL-2099-0001 · Malicious code in test-runner-x (npm)" in joined
     assert "asked for directly · development only" in joined
     assert "4 findings: 4 need review, 0 intentional" in out
 
@@ -365,3 +366,26 @@ def test_repo_arguments_are_checked(tmp_path, monkeypatch, capsys, args):
     with pytest.raises(SystemExit) as stopped:
         main(args)
     assert stopped.value.code == 2
+
+
+def test_text_report_has_one_row_per_package_version(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "200")
+    repo = copy_repo("web-shop", tmp_path)
+    data = Path(shutil.copytree(ADVISORIES, tmp_path / "advisories"))
+    for number, events in enumerate(
+        (
+            [{"introduced": "1.0.0"}, {"fixed": "1.0.9"}, {"introduced": "1.1.0"}],
+            [{"introduced": "0"}, {"fixed": "1.3.0"}],
+            [{"introduced": "0"}],
+        )
+    ):
+        advisory(data, f"GHSA-aaaa-bbbb-100{number}", "npm", "left-padder", events)
+    assert main(["scan", "--repo", str(repo), "--advisories", str(data)]) == 0
+    out = capsys.readouterr().out
+    rows = [line.split() for line in out.splitlines() if line.startswith("left-padder")]
+    # Four advisories name 1.0.4. The highest first fix clears those that have one.
+    tail = ["1.3.0,", "some", "unfixed", "needs", "review"]
+    assert rows[0] == ["left-padder", "1.0.4", "4", "high", *tail]
+    assert rows[2] == ["left-padder", "1.2.0", "3", "medium", *tail]
+    assert "CVE-2099-0001, GHSA-aaaa-bbbb-1000, GHSA-aaaa-bbbb-1001, " in out

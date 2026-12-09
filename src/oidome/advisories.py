@@ -69,7 +69,7 @@ def pep440_key(version):
     return (int(epoch or 0), tuple(numbers), pre, post, dev_key)
 
 
-def _key(ecosystem, version):
+def sort_key(ecosystem, version):
     return semver_key(version) if ecosystem == "npm" else pep440_key(version)
 
 
@@ -86,7 +86,7 @@ def _in_range(ecosystem, version_key, events):
             return None
         if not isinstance(value, str):
             return None
-        key = () if value == "0" else _key(ecosystem, value)
+        key = () if value == "0" else sort_key(ecosystem, value)
         if key is None:
             return None
         points.append((key, kind))
@@ -109,7 +109,7 @@ def affects(record, ecosystem, name, version):
     Returns (True, fixed versions), (False, []) or (None, []) when the record
     could not be evaluated.
     """
-    version_key = _key(ecosystem, version)
+    version_key = sort_key(ecosystem, version)
     hit, unknown, fixed = False, False, set()
     for entry in record.get("affected", []):
         package = entry.get("package") if isinstance(entry, dict) else None
@@ -151,11 +151,11 @@ def affects(record, ecosystem, name, version):
             for item in ranges if isinstance(ranges, list) else []:
                 for event in item.get("events", []) if isinstance(item, dict) else []:
                     value = event.get("fixed") if isinstance(event, dict) else None
-                    key = _key(ecosystem, value) if isinstance(value, str) else None
+                    key = sort_key(ecosystem, value) if isinstance(value, str) else None
                     if key and version_key and key > version_key:
                         fixed.add(value)
     if hit:
-        return True, sorted(fixed, key=lambda value: _key(ecosystem, value))
+        return True, sorted(fixed, key=lambda value: sort_key(ecosystem, value))
     return (None if unknown else False), []
 
 
@@ -294,7 +294,7 @@ def match(packages, records):
             rule = MALICIOUS_RULE if malicious else VULNERABLE_RULE
             levels = [_severity(record) for record in group["records"]]
             known = [level for level in SEVERITY_ORDER if level in levels]
-            fixed = sorted(group["fixed"], key=lambda value: _key(ecosystem, value))
+            fixed = sorted(group["fixed"], key=lambda value: sort_key(ecosystem, value))
             if malicious:
                 next_step = (
                     "Remove this version now. Treat every secret it could read "
