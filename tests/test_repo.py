@@ -87,6 +87,7 @@ def test_npm_lockfile_findings(tmp_path, monkeypatch, capsys):
         "lockfile": "package-lock.json",
         "direct": False,
         "dev": False,
+        "required_by": ["demo-http"],
         "advisory": "CVE-2099-0001",
         "advisories": ["CVE-2099-0001", "GHSA-aaaa-bbbb-0001"],
         "summary": "left-padder pads forever on crafted input",
@@ -128,6 +129,7 @@ def test_python_lockfile_findings(tmp_path, monkeypatch, capsys):
     assert urlkit["id"].endswith("urlkit@2.0.0rc1/GHSA-aaaa-bbbb-0004")
     assert urlkit["severity"] == "low" and urlkit["evidence"]["fixed_in"] == []
     assert urlkit["evidence"]["direct"] is False
+    assert urlkit["evidence"]["required_by"] == ["demo-web"]
     assert "No fixed version" in urlkit["next_step"]
 
 
@@ -491,7 +493,7 @@ def test_text_report(tmp_path, monkeypatch, capsys):
     assert ["left-padder", "1.0.4", "1", "high", "1.1.1", "needs", "review"] in flat
     joined = " ".join(out.split())
     assert "CVE-2099-0001 · left-padder pads forever on crafted input" in joined
-    assert "package-lock.json · pulled in by another package" in joined
+    assert "package-lock.json · pulled in by demo-http" in joined
     assert "MAL-2099-0001 · Malicious code in test-runner-x (npm)" in joined
     assert "asked for directly · development only" in joined
     assert "4 findings: 4 need review, 0 intentional" in out

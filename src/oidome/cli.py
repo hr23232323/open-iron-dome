@@ -386,7 +386,9 @@ def _print_packages(findings, color, malicious):
         open_count = sum(not item["intentional"] for item in group)
         rows.append((*row, "needs review" if open_count else "intentional"))
         names = [item["evidence"]["advisory"] for item in group]
-        asked = {True: "asked for directly", False: "pulled in by another package"}
+        parents = evidence.get("required_by", [])
+        pulled = "pulled in by " + (", ".join(parents) or "another package")
+        asked = {True: "asked for directly", False: pulled}
         notes = [
             ", ".join(names[:4]) + (f" and {len(names) - 4} more" if names[4:] else ""),
             evidence["summary"] if len(group) == 1 else None,

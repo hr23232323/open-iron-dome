@@ -15,6 +15,7 @@ from pathlib import Path
 SKIP_DIRS = frozenset({"node_modules", "venv", "site-packages", "__pycache__"})
 SIZE_LIMIT = 50 * 1024 * 1024
 LOCKFILE_LIMIT = 200
+PARENT_LIMIT = 5
 UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._/@+-]")
 NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+")
 PYPI_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -59,8 +60,20 @@ def pypi_name(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _installed(packages, key, name):
+    """Find the copy of a package that the package at key loads, as Node does."""
+    while True:
+        found = f"{key}/node_modules/{name}" if key else f"node_modules/{name}"
+        if found in packages or not key:
+            return found if found in packages else None
+        key = key.rpartition("/node_modules/")[0]
+
+
 def _npm(data):
-    """Yield (name, version, direct, dev) from a package-lock.json, or None to skip."""
+    """Yield (name, version, direct, dev, required by) from a package-lock.json.
+
+    Yields None for an entry that is not from a registry.
+    """
     if not isinstance(data, dict) or data.get("lockfileVersion") not in (2, 3):
         raise Unreadable("Only lockfileVersion 2 and 3 are supported.")
     packages = data.get("packages")
@@ -73,6 +86,16 @@ def _npm(data):
             for group in ("dependencies", "devDependencies", "optionalDependencies"):
                 if isinstance(entry.get(group), dict):
                     asked.update(entry[group])
+    # Which installed packages ask for each installed copy.
+    required_by = {}
+    for key, entry in packages.items():
+        if "node_modules/" not in key or not isinstance(entry, dict):
+            continue
+        parent = entry.get("name", key.rsplit("node_modules/", 1)[1])
+        for group in ("dependencies", "optionalDependencies"):
+            for name in entry[group] if isinstance(entry.get(group), dict) else ():
+                found = _installed(packages, key, name)
+                required_by.setdefault(found, set()).add(parent)
     for key, entry in packages.items():
         if "node_modules/" not in key or not isinstance(entry, dict):
             continue
@@ -92,6 +115,7 @@ def _npm(data):
             entry.get("version"),
             top_level and folder in asked,
             entry.get("dev") is True,
+            required_by.get(key, set()),
         )
 
 
@@ -107,18 +131,23 @@ def _uv(data):
     packages = data.get("package", [])
     if not isinstance(packages, list):
         raise Unreadable("The lockfile has no package list.")
-    asked = set()
+    asked, required_by = set(), {}
     for package in packages:
         source = package.get("source") if isinstance(package, dict) else None
+        needs = package.get("dependencies") if isinstance(package, dict) else None
+        needs = needs if isinstance(needs, list) else []
         # The project itself and its workspace members are local sources.
         if isinstance(source, dict) and source.keys() & {"editable", "virtual"}:
-            groups = [package.get("dependencies", [])]
+            groups = [needs]
             for name in ("optional-dependencies", "dev-dependencies"):
                 if isinstance(package.get(name), dict):
                     groups.extend(package[name].values())
             for group in groups:
                 if isinstance(group, list):
                     asked.update(_names(group))
+        elif isinstance(package, dict) and isinstance(package.get("name"), str):
+            for name in _names(needs):
+                required_by.setdefault(name, set()).add(pypi_name(package["name"]))
     for package in packages:
         if not isinstance(package, dict):
             raise Unreadable("A package entry is not a table.")
@@ -129,8 +158,14 @@ def _uv(data):
             yield None
             continue
         name = package.get("name")
-        direct = isinstance(name, str) and pypi_name(name) in asked
-        yield name, package.get("version"), direct, None
+        known = pypi_name(name) if isinstance(name, str) else None
+        yield (
+            name,
+            package.get("version"),
+            known in asked,
+            None,
+            required_by.get(known, set()),
+        )
 
 
 def _poetry(data):
@@ -149,7 +184,7 @@ def _poetry(data):
         ):
             yield None
             continue
-        yield package.get("name"), package.get("version"), None, None
+        yield package.get("name"), package.get("version"), None, None, set()
 
 
 def _requirements(text):
@@ -168,7 +203,7 @@ def _requirements(text):
             continue  # an option such as --index-url
         match = PINNED.fullmatch(line)
         if match:
-            yield match.group(1), match.group(2), True, None
+            yield match.group(1), match.group(2), True, None, set()
         else:
             yield "unpinned"
 
@@ -259,7 +294,7 @@ def _add_lockfile(path, name, relative, packages):
         if isinstance(entry, str):
             counts[entry] += 1
             continue
-        package, version, direct, dev = entry
+        package, version, direct, dev, required_by = entry
         if (
             not isinstance(package, str)
             or not isinstance(version, str)
@@ -281,9 +316,16 @@ def _add_lockfile(path, name, relative, packages):
                 "lockfile": relative,
                 "direct": direct,
                 "dev": dev,
+                "required_by": [],
             },
         )
         # The same version can be installed in several places.
+        parents = {
+            name
+            for name in required_by
+            if isinstance(name, str) and pattern.fullmatch(name) and len(name) <= 214
+        }
+        seen["required_by"] = sorted(parents | set(seen["required_by"]))[:PARENT_LIMIT]
         if direct:
             seen["direct"] = True
         if dev is False:

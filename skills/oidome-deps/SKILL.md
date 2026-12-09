@@ -36,7 +36,7 @@ A finding means a vulnerable version is installed. It does not mean the project 
 
 ## 4. Present and ask
 
-Lead with malware, then high severity in packages that ship, then the rest by count. Group by package: "`NAME` 1.2.3 has 8 advisories, upgrade to 1.4.0". For a package pulled in by another, name the upgrade that brings in the fixed version if you can find it.
+Lead with malware, then high severity in packages that ship, then the rest by count. Group by package: "`NAME` 1.2.3 has 8 advisories, upgrade to 1.4.0". A row that says "pulled in by NAME" is not in the project's own manifest: check whether NAME's version range already allows the fixed version (then refreshing the lockfile is enough) or whether NAME itself must be upgraded. The report does not say which.
 
 Offer to make the upgrades. Do not run them unasked. For anything the owner will not fix now, ask: "Do you accept `NAME` VERSION with ADVISORY for now? Give me a one-line reason to record."
 

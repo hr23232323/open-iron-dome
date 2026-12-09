@@ -344,6 +344,7 @@ def match(packages, records):
                         "lockfile": package["lockfile"],
                         "direct": package["direct"],
                         "dev": package["dev"],
+                        "required_by": package["required_by"],
                         "advisory": advisory,
                         "advisories": sorted(group["ids"]),
                         "summary": next(

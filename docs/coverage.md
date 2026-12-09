@@ -82,6 +82,8 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - Severity comes from the advisory database's own label. Advisories without one are medium. CVSS scores are not read.
 - A package from a private registry is matched by name, so it can match a public package of the same name.
 - Nothing says whether the vulnerable part of a package is actually used.
+- A pulled-in package names what asks for it, but not whether that package's version range allows the fixed version.
+- Decisions are recorded one advisory at a time. One answer for a whole package takes one line per advisory.
 - Python packages are not marked development-only.
 - GitHub Actions, container images and install scripts are not checked.
 - Lockfiles in hidden folders and in `venv` folders are skipped without a note.
