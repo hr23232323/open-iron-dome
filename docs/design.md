@@ -27,6 +27,8 @@ An owner can mark a finding as intentional locally. On later scans the same find
 
 Call an exposure new only if the earlier scan covered it. Otherwise call it first observed. Mark a previous finding resolved only when a later check confirms the exposure is gone. A failed read or a finding omitted from a shortened list leaves its status unknown.
 
+`oidome diff OLD.json NEW.json` applies this to two saved reports. It reads the two files and nothing else, and matches findings by ID. A finding missing from the new report is resolved only when the new report shows it looked: the project is there, its coverage is complete, no findings were omitted, the finding's rule is in `checks`, and it was not an app scan. Otherwise it is not verified, with a `reason`. A new finding that the old report did not cover in the same way is marked `first_observed`. A change of severity or intent is listed as changed, and the rest are counted. It exits 0 when the comparison is conclusive, 1 when either report's coverage is incomplete or a finding is not verified, and 2 when a file is not a readable version 2 report. Both files are untrusted, so the shape is checked first and the text report prints only checked text, 50 rows a group.
+
 ## Google Cloud
 
 Google Cloud is the first provider. Other clouds will emit the same findings format.
