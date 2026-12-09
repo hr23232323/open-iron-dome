@@ -431,7 +431,7 @@ INVALID = [
     (put("schema_version", 3), "does not have schema_version 2"),
     (put("schema_version", "2"), "does not have schema_version 2"),
     (put("schema_version", 2.0), "does not have schema_version 2"),
-    (drop("project"), "names neither a project nor all projects"),
+    (drop("project"), "names neither a project, a repository nor all projects"),
     (put("project", None), "has a missing or invalid project name"),
     (put("project", ["example-project"]), "has a missing or invalid project name"),
     (put("project", ""), "has a missing or invalid project name"),
@@ -658,3 +658,58 @@ def test_help_lists_the_command(capsys):
     assert exit_info.value.code == 0
     out = capsys.readouterr().out
     assert "OLD.json" in out and "NEW.json" in out and "--json" in out
+
+
+def test_repository_reports_can_be_compared(tmp_path, capsys):
+    def report(*finding_ids):
+        return {
+            "schema_version": 2,
+            "repo": "web-shop",
+            "checks": ["repo.deps.known-vulnerability"],
+            "coverage": {"status": "complete"},
+            "findings_omitted": 0,
+            "findings": [
+                {
+                    "id": f"repo.deps.known-vulnerability:{finding_id}",
+                    "rule": "repo.deps.known-vulnerability",
+                    "severity": "high",
+                    "intentional": False,
+                }
+                for finding_id in finding_ids
+            ],
+        }
+
+    old = "package-lock.json/npm/left-padder@1.0.4/CVE-2099-0001"
+    new = "package-lock.json/npm/left-padder@1.0.0/CVE-2099-0001"
+    (tmp_path / "old.json").write_text(json.dumps(report(old)))
+    (tmp_path / "new.json").write_text(json.dumps(report(new)))
+    args = ["diff", str(tmp_path / "old.json"), str(tmp_path / "new.json"), "--json"]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["old"]["repo"] == "web-shop"
+    # A repository is marked, so it cannot be mistaken for a project of that name.
+    assert [item["project"] for item in result["new_findings"]] == ["repo:web-shop"]
+    assert [item["id"].split(":", 1)[1] for item in result["resolved_findings"]] == [
+        old
+    ]
+
+
+def test_reports_given_in_the_wrong_order_are_refused(tmp_path, capsys):
+    def report(scanned_at):
+        return {
+            "schema_version": 2,
+            "scanned_at": scanned_at,
+            "repo": "web-shop",
+            "checks": [],
+            "coverage": {"status": "complete"},
+            "findings_omitted": 0,
+            "findings": [],
+        }
+
+    (tmp_path / "monday.json").write_text(json.dumps(report("2099-01-05T08:00:00Z")))
+    (tmp_path / "friday.json").write_text(json.dumps(report("2099-01-09T08:00:00Z")))
+    monday, friday = str(tmp_path / "monday.json"), str(tmp_path / "friday.json")
+    assert main(["diff", monday, friday]) == 0
+    capsys.readouterr()
+    assert main(["diff", friday, monday]) == 2
+    assert "Give the older one first" in capsys.readouterr().err

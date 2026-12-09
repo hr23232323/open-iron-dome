@@ -5,6 +5,7 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from oidome import advisories, cloud_run, deps, iam
 from oidome.gcloud import ReadError
@@ -19,7 +20,14 @@ PROJECT_WORKERS = 8
 SEVERITIES = ("high", "medium", "low", "info")
 # Decisions about a repository's findings. A cloud scan leaves them alone.
 REPO_PREFIX = "repo."
+# One old package version can match dozens of advisories, each its own finding.
+REPO_REPORT_LIMIT = 2000
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def _now():
+    """When the scan ran, so two saved reports can be put in order."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass
@@ -51,6 +59,7 @@ class Scan:
         findings = _sorted(self.findings)
         return {
             "schema_version": 2,
+            "scanned_at": _now(),
             "project": self.project,
             "checks": [*cloud_run.RULES, iam.KEY_RULE, iam.ACCESS_RULE]
             if self.project_scope
@@ -230,6 +239,7 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
         coverage["status"] = "incomplete"
     report = {
         "schema_version": 2,
+        "scanned_at": _now(),
         "scope": "all-projects",
         "checks": [*cloud_run.RULES, iam.KEY_RULE, iam.ACCESS_RULE],
         "coverage": coverage,
@@ -277,6 +287,7 @@ def scan_repo(root, advisory_data, *, intent_lines=None, intent_reasons=None):
     name = root.resolve().name
     report = {
         "schema_version": 2,
+        "scanned_at": _now(),
         "repo": name if REPO_NAME.fullmatch(name) else "repository",
         "checks": list(advisories.RULES),
         "coverage": {
@@ -287,8 +298,8 @@ def scan_repo(root, advisory_data, *, intent_lines=None, intent_reasons=None):
             "errors": errors[:REPORT_LIMIT],
             "errors_omitted": max(0, len(errors) - REPORT_LIMIT),
         },
-        "findings": findings[:REPORT_LIMIT],
-        "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
+        "findings": findings[:REPO_REPORT_LIMIT],
+        "findings_omitted": max(0, len(findings) - REPO_REPORT_LIMIT),
     }
     _add_unmatched(report, lines, matched)
     return report

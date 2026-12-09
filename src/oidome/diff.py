@@ -5,11 +5,13 @@ hand-edited, and the names inside findings can be written by an attacker.
 """
 
 import json
+import re
 
 # A report holds at most 100 findings per project, so this leaves plenty of room.
 MAX_BYTES = 100 * 1024 * 1024
 ID_LIMIT = 500
 NAME_LIMIT = 100
+TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 OWN_KEYS = ("project", "first_observed", "reason", "changes")
 
 
@@ -65,13 +67,21 @@ def validate(report, label):
         need(_has_status(report), "has a missing or invalid coverage status")
         need(isinstance(report.get("projects"), list), "has no list of projects")
     else:
-        need("project" in report, "names neither a project nor all projects")
+        need(
+            "project" in report or "repo" in report,
+            "names neither a project, a repository nor all projects",
+        )
     projects = set()
     ids = set()
     for project in _projects(report):
         need(isinstance(project, dict), "has a project that is not a JSON object")
-        name = project.get("project")
-        need(_is_text(name, NAME_LIMIT), "has a missing or invalid project name")
+        need(
+            _is_text(
+                project.get("repo" if "repo" in project else "project"), NAME_LIMIT
+            ),
+            "has a missing or invalid project name",
+        )
+        name = _name(project)
         need(name not in projects, "lists the same project more than once")
         projects.add(name)
         need(_has_status(project), "has a missing or invalid coverage status")
@@ -105,6 +115,11 @@ def validate(report, label):
             ids.add(finding["id"])
 
 
+def _name(report):
+    """What a report is about. A repository is marked so it cannot pass as a project."""
+    return f"repo:{report['repo']}" if "repo" in report else report["project"]
+
+
 def _projects(report):
     """The per-project reports. A single-project report is a list of one."""
     return report["projects"] if report.get("scope") == "all-projects" else [report]
@@ -122,6 +137,8 @@ def _summary(report):
     scope = (
         {"scope": "all-projects", "projects": len(projects)}
         if report.get("scope") == "all-projects"
+        else {"repo": report["repo"]}
+        if "repo" in report
         else {"project": report["project"]}
     )
     return {
@@ -135,7 +152,7 @@ def _summary(report):
 def _findings(report):
     """Each finding ID with its finding and the name of the project it is in."""
     return {
-        finding["id"]: (finding, project["project"])
+        finding["id"]: (finding, _name(project))
         for project in _projects(report)
         for finding in project["findings"]
     }
@@ -173,8 +190,13 @@ def _gap(finding, project):
 
 def compare(old, new):
     """Compare two validated reports. Findings are matched by ID."""
-    old_projects = {project["project"]: project for project in _projects(old)}
-    new_projects = {project["project"]: project for project in _projects(new)}
+    times = [report.get("scanned_at") for report in (old, new)]
+    if all(TIMESTAMP.fullmatch(str(time)) for time in times) and times[0] > times[1]:
+        raise InvalidReport(
+            "The first report is newer than the second. Give the older one first."
+        )
+    old_projects = {_name(project): project for project in _projects(old)}
+    new_projects = {_name(project): project for project in _projects(new)}
     old_findings = _findings(old)
     new_findings = _findings(new)
 

@@ -654,10 +654,10 @@ def _run_diff(args):
     try:
         old = diff.load(args.old, "old")
         new = diff.load(args.new, "new")
+        result = diff.compare(old, new)
     except diff.InvalidReport as exc:
         print(f"oidome diff: {exc}", file=sys.stderr)
         return 2
-    result = diff.compare(old, new)
     if args.json:
         print(json.dumps(result))
     else:

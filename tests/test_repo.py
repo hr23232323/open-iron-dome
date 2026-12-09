@@ -1,6 +1,7 @@
 """Dependency checks, run through the CLI against made-up repositories."""
 
 import json
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -57,6 +58,7 @@ def test_npm_lockfile_findings(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     report = scan(copy_repo("web-shop", tmp_path), capsys)
     assert report["repo"] == "web-shop" and report["checks"] == [MALICIOUS, VULNERABLE]
+    assert re.fullmatch(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", report["scanned_at"])
     assert report["coverage"] == {
         "status": "complete",
         "lockfiles": [
