@@ -82,6 +82,7 @@ class ScanResult:
 
 class Project:
     def __init__(self, cloud, project_id, number, active):
+        self.keys_made = 0
         self.cloud = cloud
         self.id = project_id
         self.number = number
@@ -108,7 +109,9 @@ class Project:
     def key(self, account_name, created="2025-01-15T09:00:00Z", expires=None):
         """Add a user-managed key. Keep what this returns to change the key later."""
         email = self.account(account_name)
-        seed = f"{email}#{len(self.data['keys'])}".encode()
+        # A real key ID is never reused, even after the key is deleted.
+        self.keys_made += 1
+        seed = f"{email}#{self.keys_made}".encode()
         key = {
             "account": email,
             "id": hashlib.sha1(seed).hexdigest(),
@@ -301,6 +304,13 @@ class FakeCloud:
                     f"oidome did not print JSON.\n{run.stdout}\n{run.stderr}"
                 ) from None
         return ScanResult(run.returncode, run.stdout, run.stderr, report, self._log())
+
+    def diff(self, older, newer):
+        """Run `oidome diff --json` on two reports saved in the working folder."""
+        run = self._run(
+            [sys.executable, "-m", "oidome", "diff", older, newer, "--json"]
+        )
+        return run.returncode, json.loads(run.stdout)
 
     def gcloud(self, *args):
         """Run the fake gcloud directly, to test the fake itself."""

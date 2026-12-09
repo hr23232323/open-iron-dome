@@ -356,6 +356,47 @@ READS = {
 }
 
 
+def test_two_scans_a_week_apart_say_exactly_what_changed(tmp_path):
+    cloud, shop, key = small_app(tmp_path)
+    scan = ("--project", "demo-shop", "--json-file")
+    assert cloud.scan(*scan, "monday.json").exit_code == 0
+
+    shop.make_private("api")
+    shop.remove_key(key)
+    new_key = shop.key("deployer", created="2025-03-02T10:00:00Z")
+    shop.grant("roles/owner", "user:grace@example.test")
+    assert cloud.scan(*scan, "friday.json").exit_code == 0
+
+    exit_code, result = cloud.diff("monday.json", "friday.json")
+    assert exit_code == 0 and result["conclusive"]
+    assert {item["id"] for item in result["new_findings"]} == {
+        shop.key_id(new_key),
+        shop.access_id("roles/owner", "user:grace@example.test"),
+    }
+    assert {item["id"] for item in result["resolved_findings"]} == {
+        shop.exposure_id("api"),
+        shop.identity_id("api"),
+        shop.key_id(key),
+    }
+    assert result["not_verified"] == [] and result["unchanged"] == 4
+
+
+def test_a_scan_that_could_not_see_does_not_call_anything_resolved(tmp_path):
+    cloud, shop, key = small_app(tmp_path)
+    scan = ("--project", "demo-shop", "--json-file")
+    assert cloud.scan(*scan, "monday.json").exit_code == 0
+
+    # On Friday the keys cannot be listed. The key may well still be there.
+    shop.deny("iam service-accounts keys list")
+    assert cloud.scan(*scan, "friday.json").exit_code == 1
+
+    exit_code, result = cloud.diff("monday.json", "friday.json")
+    assert exit_code == 1 and not result["conclusive"]
+    assert result["resolved_findings"] == []
+    missing = {item["id"]: item["reason"] for item in result["not_verified"]}
+    assert missing == {shop.key_id(key): "coverage_incomplete"}
+
+
 def test_the_fake_answers_every_allowed_read(tmp_path):
     # A command added to ALLOWED has to be taught to the fake as well.
     assert set(READS) == gcloud.ALLOWED

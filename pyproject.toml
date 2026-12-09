@@ -20,5 +20,9 @@ dev = ["pytest>=8", "ruff>=0.8"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.ruff]
+# The fake gcloud has no file extension, so name it for lint and format.
+extend-include = ["tests/fake_gcloud/gcloud"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
