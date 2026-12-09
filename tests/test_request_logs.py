@@ -154,3 +154,44 @@ def test_distinct_window_matches_brute_force():
         ]
         match = request_logs._first_burst(events)
         assert (match[0] if match else None) == min(crossings, default=None)
+
+
+def test_agent_filter_scopes_the_provider_read():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "skills/oidome-logs/scripts/window_query.py"
+    )
+    arguments = [
+        sys.executable,
+        str(script),
+        "demo-shop",
+        "us-central1/web",
+        "2025-01-01T12:00:00Z",
+        "2025-01-01T12:05:00Z",
+    ]
+    result = subprocess.run(arguments, capture_output=True, text=True, check=True)
+    assert result.stdout.splitlines() == [
+        'logName="projects/demo-shop/logs/run.googleapis.com%2Frequests"',
+        'resource.type="cloud_run_revision"',
+        'resource.labels.project_id="demo-shop"',
+        'resource.labels.location="us-central1"',
+        'resource.labels.service_name="web"',
+        "httpRequest.status=404",
+        'timestamp >= "2025-01-01T12:00:00Z"',
+        'timestamp < "2025-01-01T12:05:00Z"',
+    ]
+    for i, value in [
+        (2, 'other"'),
+        (3, "web"),
+        (4, "2025-13-01T12:00:00Z"),
+        (5, "2025-01-01T12:00:00Z"),
+    ]:
+        invalid = arguments.copy()
+        invalid[i] = value
+        result = subprocess.run(invalid, capture_output=True, text=True)
+        assert result.returncode == 2
+        assert not result.stdout
