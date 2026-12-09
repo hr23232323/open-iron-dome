@@ -13,8 +13,17 @@ from oidome import __version__, cloud_run, iam, scanner
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
     "“Needs review” means you have not confirmed that row is intended.\n"
-    "To confirm one, add its ID from --json to your intent file."
+    "To confirm one, add its ID from --json or --json-file to your intent file."
 )
+
+
+def _totals(findings):
+    open_count = sum(not finding["intentional"] for finding in findings)
+    noun = "finding" if len(findings) == 1 else "findings"
+    return (
+        f"{len(findings)} {noun}: {open_count} need review, "
+        f"{len(findings) - open_count} intentional"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -137,14 +146,16 @@ def _print_keys(findings, color):
         account = _account_label(evidence["service_account"]).removeprefix("the ")
         created = (evidence["created_at"] or "unknown")[:10]
         expires = (evidence["expires_at"] or "never")[:10]
-        roles = evidence.get("project_roles") or []
+        roles = evidence.get("project_roles")
         role = " and ".join(
             label
             for name, label in (("roles/owner", "Owner"), ("roles/editor", "Editor"))
-            if name in roles
+            if name in (roles or [])
         )
+        if not role:
+            role = "unknown" if roles is None else "none"
         rows.append((account, created, expires, role, _review(finding)))
-    headers = ("Service account", "Key created", "Expires", "Role", "Review")
+    headers = ("Service account", "Key created", "Expires", "Broad role", "Review")
     _print_table(headers, rows, [""] * len(rows), color)
 
 
@@ -176,13 +187,22 @@ def _print_access_summary(reports, color):
         for item in report["findings"]:
             if item["rule"] == iam.ACCESS_RULE:
                 key = (_member_label(item["evidence"]["member"]), _role_label(item))
-                projects.setdefault(key, []).append(item["intentional"])
+                projects.setdefault(key, []).append(
+                    (report["project"], item["intentional"])
+                )
     if not projects:
         return
     print("\nOwner or Editor across projects")
     print("Each can change almost everything in those projects.\n")
     rows = [
-        (member, role, str(len(seen)), "intentional" if all(seen) else "needs review")
+        (
+            member,
+            role,
+            ", ".join(name for name, _ in seen)
+            if len(seen) <= 3
+            else f"{len(seen)} projects",
+            "intentional" if all(done for _, done in seen) else "needs review",
+        )
         for (member, role), seen in sorted(projects.items())
     ]
     headers = ("Member", "Role", "Projects", "Review")
@@ -300,8 +320,10 @@ def _print_report(report, hint=True, access=True):
         print("No member holds Owner or Editor directly.")
     if report["findings_omitted"]:
         print(f"Additional findings: {report['findings_omitted']}")
+    if hint and findings:
+        print("\n" + _totals(findings))
     if hint and any(not finding["intentional"] for finding in findings):
-        print("\n" + REVIEW_HINT)
+        print(REVIEW_HINT)
 
     _print_diagnostics(report)
 
@@ -383,12 +405,15 @@ def _print_all(report):
             )
     styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
     _print_access_summary(report["projects"], styled and not os.environ.get("NO_COLOR"))
-    if any(
-        not finding["intentional"]
+    findings = [
+        finding
         for project_report in report["projects"]
         for finding in project_report["findings"]
-    ):
-        print("\n" + REVIEW_HINT)
+    ]
+    if findings:
+        print("\n" + _totals(findings))
+    if any(not finding["intentional"] for finding in findings):
+        print(REVIEW_HINT)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -460,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             # Scan output is sensitive, so a new file is readable by its owner only.
             flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
             with os.fdopen(os.open(args.json_file, flags, 0o600), "w") as saved:
-                json.dump(report, saved)
+                json.dump(report, saved, indent=1)
         except OSError:
             print("Could not write the --json-file.", file=sys.stderr)
             return 2

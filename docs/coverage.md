@@ -62,6 +62,8 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 - The skill installs from the head of `main` with `uvx`. There is no tagged release to pin to yet.
 - The agent has to find real use in request logs itself. The scan reads no logs.
+- A scan cannot be limited to some checks. An agent asked only about access still gets the Cloud Run tables.
+- The key and access tables show only Owner and Editor. An account's other roles are in the JSON.
 
 ### Report and speed
 

@@ -373,7 +373,7 @@ def test_table_is_readable_with_long_names_and_preserves_both_reasons(
     assert main(SCAN) == 0
     out = capsys.readouterr().out
     assert "Public invocation configured on 2 services" in out
-    table = out[out.index("Service ") : out.index("\n\n“Needs review”")]
+    table = out[out.index("Service ") : out.rindex("\n\n")]
     assert all(len(line) <= 60 for line in table.splitlines())
     for label in (
         "Service",
@@ -501,7 +501,7 @@ def test_table_shows_deploy_date_and_runtime_identity_under_each_row(
     flat = " ".join(out.split())
     assert "last deployed 2024-11-29 · runs as the default compute account" in flat
     assert "  runs as web-sa\n" in out
-    table = out[out.index("Service ") : out.index("\n\n“Needs review”")]
+    table = out[out.index("Service ") : out.rindex("\n\n")]
     assert all(len(line) <= 50 for line in table.splitlines())
 
 
@@ -961,6 +961,9 @@ def test_user_managed_keys_are_findings_and_broad_roles_make_them_high(
     out = capsys.readouterr().out
     assert "3/3 service accounts checked" in out
     assert "User-managed keys on 2 service accounts" in out
+    # The other key's account has no broad role, and the table says so.
+    assert any(line.split()[3:4] == ["none"] for line in out.splitlines())
+    assert "3 findings: 3 need review, 0 intentional" in out
     row = next(line for line in out.splitlines() if line.startswith("deployer"))
     assert row.split() == [
         "deployer",
@@ -1149,7 +1152,15 @@ def test_all_projects_lists_each_broad_member_once(monkeypatch, tmp_path, capsys
     assert "No Cloud Run services (2): one, two" in out
     assert "Owner or Editor held by" not in out
     row = next(line for line in out.splitlines() if line.startswith("ada@"))
-    assert row.split() == ["ada@example.test", "Owner", "2", "needs", "review"]
+    assert row.split() == [
+        "ada@example.test",
+        "Owner",
+        "one,",
+        "two",
+        "needs",
+        "review",
+    ]
+    assert "2 findings: 2 need review, 0 intentional" in out
 
 
 def test_json_file_saves_the_report_beside_the_text(monkeypatch, tmp_path, capsys):

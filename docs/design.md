@@ -55,7 +55,7 @@ The access check reports each member that holds Owner or Editor in the project I
 
 All checks share one read of the project IAM policy. In the terminal, `--all-projects` lists each member once with a count of projects. gcloud processes are capped at twice the CPU count, up to 16.
 
-`--json-file PATH` saves the JSON report to a file readable only by its owner, and still prints the text report. An all-projects JSON report can be five times the size of its text, so an agent reads the text and looks up IDs in the file.
+`--json-file PATH` saves the JSON report, one field per line, to a file readable only by its owner, and still prints the text report. An all-projects JSON report can be five times the size of its text, so an agent reads the text and looks up IDs in the file.
 
 ## Running before a PyPI release
 
