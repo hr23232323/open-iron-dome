@@ -42,6 +42,8 @@ Exit codes: **0** everything was checked, which does not mean nothing was found.
 
 A finding means a vulnerable version is installed. It does not mean the project uses the vulnerable part. Say so, and do not claim the project is exploitable without reading how the package is used.
 
+If npm lockfile selection is uncertain, explain that the project's effective dependency tree could not be checked. OIDome uses an exact npm release declared in `package.json` to decide whether npm 7–11 prefer shrinkwrap or npm 12 ignores it.
+
 If a uv lockfile reports unchecked registry entries, tell the owner how many packages need verification against their own index. A private mirror can serve public packages, but the lockfile alone cannot establish that they are identical.
 
 ## 4. Present and ask

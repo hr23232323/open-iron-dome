@@ -49,7 +49,12 @@ UNSUPPORTED = frozenset(
         "composer.lock",
     }
 )
-NODE_LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock")
+NPM_LOCKS = ("package-lock.json", "npm-shrinkwrap.json")
+NPM_RELEASE = re.compile(
+    r"npm@(7|8|9|10|11|12)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?"
+)
+NODE_LOCKS = (*NPM_LOCKS, "pnpm-lock.yaml", "yarn.lock", "bun.lock")
 PYTHON_LOCKS = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock")
 
 
@@ -72,7 +77,7 @@ def _installed(packages, key, name):
 
 
 def _npm(data):
-    """Yield (name, version, direct, dev, required by) from a package-lock.json.
+    """Yield (name, version, direct, dev, required by) from an npm lockfile.
 
     Yields None for an entry that is not from a registry.
     """
@@ -242,7 +247,7 @@ def _data(path):
 
 
 def _read(path, name):
-    if name == "package-lock.json":
+    if name in NPM_LOCKS:
         return "npm", _npm(_data(path))
     if name in ("uv.lock", "poetry.lock"):
         return "PyPI", (_uv if name == "uv.lock" else _poetry)(_data(path))
@@ -286,6 +291,28 @@ def _lists_members(folder, kind):
         return "workspace" in _tool(_data(folder / "pyproject.toml"), "uv")
     except Unreadable:
         return False
+
+
+def _select_npm_lock(folder, has_package_lock):
+    """Choose the effective lockfile when shrinkwrap is present."""
+    try:
+        manager = _data(folder / "package.json").get("packageManager")
+    except Unreadable:
+        manager = None
+    release = NPM_RELEASE.fullmatch(manager) if isinstance(manager, str) else None
+    if release is None:
+        raise Unreadable(
+            "Cannot determine the effective npm lockfile with npm-shrinkwrap.json "
+            "present. An exact npm 7–12 release in package.json's packageManager "
+            "field is needed."
+        )
+    if release[1] != "12":
+        return "npm-shrinkwrap.json"
+    if has_package_lock:
+        return "package-lock.json"
+    raise Unreadable(
+        "npm 12 ignores npm-shrinkwrap.json and package-lock.json is missing."
+    )
 
 
 def _add_lockfile(path, name, relative, packages):
@@ -367,6 +394,9 @@ def collect(root):
         return UNSAFE_PATH.sub("?", path.relative_to(root).as_posix())
 
     for folder, subfolders, files in os.walk(root, onerror=unreadable.append):
+        # A directory at a lockfile path is unreadable as a lockfile, but may
+        # contain projects of its own.
+        files.extend(name for name in subfolders if name in NPM_LOCKS)
         # Hidden folders hold tooling, such as editor settings and git worktrees.
         subfolders[:] = sorted(
             name
@@ -374,6 +404,18 @@ def collect(root):
             if name not in SKIP_DIRS and not name.startswith(".")
         )
         here = Path(folder)
+        npm_lock = "package-lock.json"
+        if "npm-shrinkwrap.json" in files:
+            try:
+                npm_lock = _select_npm_lock(here, "package-lock.json" in files)
+            except Unreadable as exc:
+                npm_lock = None
+                errors.append(
+                    {
+                        "resource": clean(here / "npm-shrinkwrap.json"),
+                        "reason": str(exc),
+                    }
+                )
         for name in sorted(files):
             relative = clean(here / name)
             if name in NODE_LOCKS:
@@ -386,7 +428,9 @@ def collect(root):
                 reason = "This lockfile format is not supported yet."
                 errors.append({"resource": relative, "reason": reason})
                 continue
-            supported = ("package-lock.json", "uv.lock", "poetry.lock")
+            if name in NPM_LOCKS and name != npm_lock:
+                continue
+            supported = (*NPM_LOCKS, "uv.lock", "poetry.lock")
             if name not in supported and not _is_requirements(name):
                 continue
             if len(lockfiles) >= LOCKFILE_LIMIT:

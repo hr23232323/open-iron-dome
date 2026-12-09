@@ -476,6 +476,219 @@ def repo_review(repo, state, *options, advisories=ADVISORIES):
     )
 
 
+def write_npm_lock(path, version):
+    path.write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {"node_modules/left-padder": {"version": version}},
+            }
+        )
+    )
+
+
+def scan_npm_repo(repo):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "oidome",
+            "scan",
+            "--repo",
+            str(repo),
+            "--advisories",
+            str(ADVISORIES.resolve()),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return result, json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("major", "package_version", "shrinkwrap_version", "source", "version"),
+    [
+        (11, "1.0.4", "1.1.0", "npm-shrinkwrap.json", "1.1.0"),
+        (12, "1.0.4", "1.1.0", "package-lock.json", "1.0.4"),
+        (11, None, "1.1.0", "npm-shrinkwrap.json", "1.1.0"),
+        (12, "1.0.4", None, "package-lock.json", "1.0.4"),
+        (11, "1.0.4", None, None, None),
+        (12, None, "1.1.0", None, None),
+        (12, "", "1.1.0", None, None),
+        (11, "", "1.1.0", "npm-shrinkwrap.json", "1.1.0"),
+    ],
+)
+def test_npm_effective_lockfile(
+    tmp_path, major, package_version, shrinkwrap_version, source, version
+):
+    repo = tmp_path / "repo"
+    member = repo / "app" / "packages" / "web"
+    member.mkdir(parents=True)
+    project = repo / "app"
+    (project / "package.json").write_text(
+        json.dumps({"packageManager": f"npm@{major}.0.0", "workspaces": ["packages/*"]})
+    )
+    (member / "package.json").write_text('{"dependencies":{"left-padder":"1"}}')
+    for filename, locked in (
+        ("package-lock.json", package_version),
+        ("npm-shrinkwrap.json", shrinkwrap_version),
+    ):
+        if locked == "":
+            continue
+        path = project / filename
+        if locked:
+            write_npm_lock(path, locked)
+        else:
+            path.write_text("{")
+    result, report = scan_npm_repo(repo)
+    if source is None:
+        assert result.returncode == 1, result.stderr
+        assert report["coverage"]["lockfiles"] == []
+        assert report["findings"] == []
+        (error,) = report["coverage"]["errors"]
+        if major == 12 and package_version == "":
+            assert error["resource"] == "app/npm-shrinkwrap.json"
+            assert "package-lock.json is missing" in error["reason"]
+        else:
+            selected = "npm-shrinkwrap.json" if major == 11 else "package-lock.json"
+            assert error["resource"] == f"app/{selected}"
+            assert "could not be parsed" in error["reason"]
+        return
+    assert result.returncode == 0, result.stderr
+    assert [lock["path"] for lock in report["coverage"]["lockfiles"]] == [
+        f"app/{source}"
+    ]
+    (finding,) = report["findings"]
+    assert finding["evidence"]["lockfile"] == f"app/{source}"
+    assert finding["id"] == (
+        f"repo.deps.known-vulnerability:app/{source}/npm/"
+        f"left-padder@{version}/CVE-2099-0001"
+    )
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        None,
+        {},
+        [],
+        "symlink",
+        *(
+            {"packageManager": manager}
+            for manager in ("npm@^11", "npm@11", "npm@11.0.0-rc.1", 11, "pnpm@11.0.0")
+        ),
+    ],
+)
+def test_npm_selection_requires_a_local_exact_release(tmp_path, manifest):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = repo / "package.json"
+    if manifest == "symlink":
+        outside = tmp_path / "package.json"
+        outside.write_text('{"packageManager":"npm@11.0.0"}')
+        path.symlink_to(outside)
+    elif manifest is not None:
+        path.write_text(json.dumps(manifest))
+    write_npm_lock(repo / "package-lock.json", "1.0.4")
+    write_npm_lock(repo / "npm-shrinkwrap.json", "1.1.0")
+
+    result, report = scan_npm_repo(repo)
+    assert result.returncode == 1, result.stderr
+    coverage = report["coverage"]
+    assert coverage["lockfiles"] == []
+    assert report["findings"] == []
+    (error,) = coverage["errors"]
+    assert error["resource"] == "npm-shrinkwrap.json"
+    assert "Cannot determine the effective npm lockfile" in error["reason"]
+
+
+def test_npm_lockfile_directories_are_walked(tmp_path):
+    repo = tmp_path / "repo"
+    expected = {}
+    for project, manager, selected, ignored, version in (
+        (
+            "legacy",
+            "npm@11.0.0+sha512.abcd",
+            "npm-shrinkwrap.json",
+            "package-lock.json",
+            "1.1.0",
+        ),
+        ("modern", "npm@12.0.0", "package-lock.json", "npm-shrinkwrap.json", "1.0.4"),
+    ):
+        folder = repo / project
+        nested = folder / ignored / "nested"
+        nested.mkdir(parents=True)
+        (folder / "package.json").write_text(json.dumps({"packageManager": manager}))
+        write_npm_lock(folder / selected, version)
+        write_npm_lock(nested / "package-lock.json", "1.0.4")
+        expected[f"{project}/{selected}"] = version
+        expected[f"{project}/{ignored}/nested/package-lock.json"] = "1.0.4"
+
+    result, report = scan_npm_repo(repo)
+    assert result.returncode == 0, result.stderr
+    assert {lock["path"] for lock in report["coverage"]["lockfiles"]} == expected.keys()
+    assert {
+        hit["evidence"]["lockfile"]: hit["evidence"]["version"]
+        for hit in report["findings"]
+    } == expected
+
+
+@pytest.mark.parametrize("entry", ["directory", "symlink"])
+@pytest.mark.parametrize("major", [11, 12])
+def test_npm_nonregular_shrinkwrap(tmp_path, major, entry):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps({"packageManager": f"npm@{major}.0.0"})
+    )
+    write_npm_lock(repo / "package-lock.json", "1.0.4")
+    shrinkwrap = repo / "npm-shrinkwrap.json"
+    if entry == "directory":
+        shrinkwrap.mkdir()
+    else:
+        outside = tmp_path / "lock.json"
+        write_npm_lock(outside, "1.1.0")
+        shrinkwrap.symlink_to(outside)
+
+    result, report = scan_npm_repo(repo)
+    coverage = report["coverage"]
+    if major == 12:
+        assert result.returncode == 0, result.stderr
+        assert [lock["path"] for lock in coverage["lockfiles"]] == ["package-lock.json"]
+    else:
+        assert result.returncode == 1, result.stderr
+        assert coverage["lockfiles"] == []
+        assert report["findings"] == []
+        (error,) = coverage["errors"]
+        assert error["resource"] == "npm-shrinkwrap.json"
+        assert "not a regular file" in error["reason"]
+
+
+def test_uncertain_npm_selection_preserves_baseline(tmp_path):
+    repo = copy_repo("web-shop", tmp_path / "repo")
+    state = tmp_path / "state"
+    first = repo_review(repo, state, "--json")
+    assert first.returncode == 0, first.stderr
+    (baseline,) = state.glob("*.json")
+    saved = baseline.read_bytes()
+
+    (repo / "package.json").write_text('{"packageManager":"npm@^11"}')
+    write_npm_lock(repo / "npm-shrinkwrap.json", "1.1.0")
+    partial = repo_review(repo, state, "--json")
+    assert partial.returncode == 1, partial.stderr
+    result = json.loads(partial.stdout)
+    assert result["status"] == "incomplete"
+    assert result["report"]["findings"] == []
+    assert result["diff"]["not_verified"]
+    assert result["diff"]["resolved_findings"] == []
+    assert baseline.read_bytes() == saved
+    human = repo_review(repo, state)
+    assert human.returncode == 1, human.stderr
+    assert "Cannot determine the effective npm lockfile" in human.stdout
+
+
 @pytest.mark.parametrize("options", [("--json",), ()])
 def test_repo_review_baseline_then_repeat(tmp_path, options):
     repo = copy_repo("web-shop", tmp_path)
