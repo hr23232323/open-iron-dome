@@ -418,6 +418,8 @@ def test_text_report_has_one_row_per_package_version(tmp_path, monkeypatch, caps
     rows = [line.split() for line in out.splitlines() if line.startswith("left-padder")]
     # Four advisories name 1.0.4. The highest first fix clears those that have one.
     tail = ["1.3.0,", "some", "unfixed", "needs", "review"]
-    assert rows[0] == ["left-padder", "1.0.4", "4", "high", *tail]
-    assert rows[2] == ["left-padder", "1.2.0", "3", "medium", *tail]
+    assert ["left-padder", "1.0.4", "4", "high", *tail] in rows
+    assert ["left-padder", "1.2.0", "3", "medium", *tail] in rows
+    # High before medium, and what was asked for directly before what was pulled in.
+    assert [row[1] for row in rows] == ["1.1.0", "1.0.4", "1.2.0"]
     assert "CVE-2099-0001, GHSA-aaaa-bbbb-1000, GHSA-aaaa-bbbb-1001, " in out

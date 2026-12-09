@@ -359,8 +359,15 @@ def _print_packages(findings, color, malicious):
     groups = {}
     for finding in findings:
         groups.setdefault(finding["resource"], []).append(finding)
+
+    def urgency(group):
+        """Worst first, then what ships before what is only used in development."""
+        evidence = group[0]["evidence"]
+        worst = min(scanner.SEVERITIES.index(item["severity"]) for item in group)
+        return (worst, evidence["dev"] is True, evidence["direct"] is False)
+
     rows, details = [], []
-    for group in groups.values():
+    for group in sorted(groups.values(), key=urgency):
         evidence = group[0]["evidence"]
         row = [evidence["package"], evidence["version"]]
         if not malicious:
