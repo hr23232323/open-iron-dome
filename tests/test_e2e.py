@@ -1,0 +1,408 @@
+"""End-to-end tests: the real CLI in a subprocess, against a fake gcloud.
+
+Each test builds a made-up cloud with tests/fake_cloud.py, scans it, and often
+changes the cloud and scans again. tests/test_cli.py covers the rules one by
+one in-process. These tests cover the whole path: arguments, processes, exit
+codes and what a change in the cloud does to the report.
+"""
+
+import json
+import re
+import stat
+
+import pytest
+from fake_cloud import FakeCloud
+
+from oidome import gcloud
+
+SCAN_SHOP = ("--project", "demo-shop", "--json")
+ADA = "user:ada@example.test"
+MUTATING = {
+    "create",
+    "delete",
+    "update",
+    "set-iam-policy",
+    "add-iam-policy-binding",
+    "remove-iam-policy-binding",
+    "deploy",
+    "enable",
+    "disable",
+}
+
+
+def small_app(tmp_path):
+    """A small app the way an indie developer might run it. It has 7 findings.
+
+    Two public services run as the default compute account, which has Editor.
+    A private worker runs as its own account. A deployer account has a key.
+    """
+    cloud = FakeCloud(tmp_path)
+    shop = cloud.project("demo-shop")
+    shop.service("web", public=True, account=shop.default_compute_account)
+    shop.service("api", public=True, account=shop.default_compute_account)
+    shop.service("worker", account=shop.account("worker"))
+    shop.grant("roles/editor", f"serviceAccount:{shop.default_compute_account}")
+    shop.grant("roles/owner", ADA)
+    # Google's own agent has Editor on every project. The scanner skips it.
+    agent = f"serviceAccount:{shop.number}@cloudservices.gserviceaccount.com"
+    shop.grant("roles/editor", agent)
+    key = shop.key("deployer", created="2024-11-16T05:00:00Z")
+    return cloud, shop, key
+
+
+def changed(before, after):
+    """The finding IDs that appeared between two scans, and those that went."""
+    return (
+        after.finding_ids - before.finding_ids,
+        before.finding_ids - after.finding_ids,
+    )
+
+
+def test_small_app_reports_exactly_its_findings(tmp_path):
+    cloud, shop, key = small_app(tmp_path)
+    result = cloud.scan("--project", "demo-shop", "--json")
+    assert result.exit_code == 0
+    # Spelled out in full once, because other tools compare scans by these IDs.
+    web = "projects/demo-shop/locations/us-central1/services/web"
+    api = "projects/demo-shop/locations/us-central1/services/api"
+    deployer = "deployer@demo-shop.iam.gserviceaccount.com"
+    compute = "serviceAccount:100000000001-compute@developer.gserviceaccount.com"
+    members = "gcp.iam.broad-project-role:projects/demo-shop/members"
+    assert result.severities == {
+        f"gcp.cloud-run.unrestricted-invoker:{web}": "info",
+        f"gcp.cloud-run.unrestricted-invoker:{api}": "info",
+        f"gcp.cloud-run.public-broad-identity:{web}": "high",
+        f"gcp.cloud-run.public-broad-identity:{api}": "high",
+        "gcp.iam.user-managed-key:projects/demo-shop/serviceAccounts/"
+        f"{deployer}/keys/{key['id']}": "info",
+        f"{members}/user:ada@example.test/roles/owner": "info",
+        f"{members}/{compute}/roles/editor": "info",
+    }
+    assert result.report["coverage"] == {
+        "status": "complete",
+        "listed": 3,
+        "checked": 3,
+        "errors": [],
+        "errors_omitted": 0,
+        "api_enabled": True,
+        "service_accounts": {"listed": 3, "checked": 3},
+        "project_policy_read": True,
+    }
+
+
+# Read-only proof
+
+
+def test_a_scan_of_every_project_only_reads(tmp_path):
+    cloud, _, _ = small_app(tmp_path)
+    cloud.project("demo-blog").service("site", public=True)
+    result = cloud.scan("--all-projects", "--json")
+    assert result.exit_code == 0
+    used = set()
+    for argv in result.log:
+        words = [arg for arg in argv if not arg.startswith("--")]
+        command = [
+            allowed
+            for allowed in gcloud.ALLOWED
+            if tuple(words[: len(allowed)]) == allowed
+        ]
+        assert command, argv
+        used.update(command)
+        assert "--quiet" in argv
+        for arg in argv:
+            # Whole words only: "disabled" in a --format list is not "disable".
+            assert not MUTATING & set(re.split(r"[^a-z-]+", arg.lstrip("-"))), argv
+    # The scan was wide enough to use every command OIDome is allowed to run.
+    assert used == gcloud.ALLOWED
+
+
+def test_all_projects_leaves_out_projects_that_are_not_active(tmp_path):
+    cloud, _, _ = small_app(tmp_path)
+    cloud.project("demo-old", active=False).service("site", public=True)
+    result = cloud.scan("--all-projects", "--json")
+    assert result.exit_code == 0
+    assert [report["project"] for report in result.report["projects"]] == ["demo-shop"]
+    assert not any("demo-old" in arg for argv in result.log for arg in argv)
+
+
+def test_an_app_scan_reads_only_the_services_it_was_asked_about(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    result = cloud.scan(*SCAN_SHOP, "--service", "web", "--service", "worker")
+    assert result.exit_code == 0
+    assert result.finding_ids == {shop.exposure_id("web"), shop.identity_id("web")}
+    coverage = result.report["coverage"]
+    assert (coverage["listed"], coverage["checked"]) == (2, 2)
+    assert coverage["service_accounts"] is None
+    # The filter has spaces in it, and still reaches gcloud as one argument.
+    [listing] = [argv for argv in result.log if argv[:3] == ["run", "services", "list"]]
+    assert "--filter=metadata.name=web OR metadata.name=worker" in listing
+    policy_reads = [
+        argv[3]
+        for argv in result.log
+        if argv[:3] == ["run", "services", "get-iam-policy"]
+    ]
+    assert sorted(policy_reads) == ["web", "worker"]
+    assert not any(argv[0] == "iam" for argv in result.log)
+
+
+# Change detection: each change moves exactly the finding IDs it should
+
+
+def test_a_service_made_public_adds_its_exposure_finding(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    before = cloud.scan(*SCAN_SHOP)
+    shop.make_public("worker")
+    after = cloud.scan(*SCAN_SHOP)
+    assert changed(before, after) == ({shop.exposure_id("worker")}, set())
+
+
+def test_a_service_made_private_drops_its_exposure_and_identity_findings(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    before = cloud.scan(*SCAN_SHOP)
+    shop.make_private("web")
+    after = cloud.scan(*SCAN_SHOP)
+    gone = {shop.exposure_id("web"), shop.identity_id("web")}
+    assert changed(before, after) == (set(), gone)
+
+
+def test_a_new_key_adds_its_finding(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    before = cloud.scan(*SCAN_SHOP)
+    new_key = shop.key("ci")
+    after = cloud.scan(*SCAN_SHOP)
+    assert changed(before, after) == ({shop.key_id(new_key)}, set())
+
+
+def test_a_deleted_key_drops_its_finding(tmp_path):
+    cloud, shop, key = small_app(tmp_path)
+    before = cloud.scan(*SCAN_SHOP)
+    shop.remove_key(key)
+    after = cloud.scan(*SCAN_SHOP)
+    assert changed(before, after) == (set(), {shop.key_id(key)})
+
+
+def test_a_disabled_key_drops_its_finding(tmp_path):
+    cloud, shop, key = small_app(tmp_path)
+    before = cloud.scan(*SCAN_SHOP)
+    shop.disable_key(key)
+    after = cloud.scan(*SCAN_SHOP)
+    assert changed(before, after) == (set(), {shop.key_id(key)})
+
+
+def test_a_member_granted_owner_adds_an_access_finding(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    before = cloud.scan(*SCAN_SHOP)
+    shop.grant("roles/owner", "user:grace@example.test")
+    after = cloud.scan(*SCAN_SHOP)
+    added = {shop.access_id("roles/owner", "user:grace@example.test")}
+    assert changed(before, after) == (added, set())
+
+
+def test_removing_editor_from_the_default_account_keeps_only_the_exposure(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    compute = f"serviceAccount:{shop.default_compute_account}"
+    before = cloud.scan(*SCAN_SHOP)
+    shop.revoke("roles/editor", compute)
+    after = cloud.scan(*SCAN_SHOP)
+    gone = {
+        shop.identity_id("web"),
+        shop.identity_id("api"),
+        shop.access_id("roles/editor", compute),
+    }
+    assert changed(before, after) == (set(), gone)
+    assert {shop.exposure_id("web"), shop.exposure_id("api")} <= after.finding_ids
+
+
+# Failure honesty: a read that fails is reported, never passed off as "nothing"
+
+
+def test_a_denied_policy_read_keeps_the_rest_and_names_what_was_missed(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    complete = cloud.scan(*SCAN_SHOP)
+    shop.deny("run services get-iam-policy", "api")
+    result = cloud.scan(*SCAN_SHOP)
+    assert result.exit_code == 1
+    unknown = {shop.exposure_id("api"), shop.identity_id("api")}
+    assert changed(complete, result) == (set(), unknown)
+    coverage = result.report["coverage"]
+    assert (coverage["status"], coverage["listed"], coverage["checked"]) == (
+        "incomplete",
+        3,
+        2,
+    )
+    [error] = coverage["errors"]
+    assert error["resource"] == "projects/demo-shop/locations/us-central1/services/api"
+    assert "Permission 'run.services.getIamPolicy' denied" in error["reason"]
+
+
+def test_one_unreadable_project_leaves_the_others_complete(tmp_path):
+    cloud, _, _ = small_app(tmp_path)
+    blog = cloud.project("demo-blog")
+    blog.service("site", public=True)
+    cloud.project("demo-locked").deny()
+    result = cloud.scan("--all-projects", "--json")
+    assert result.exit_code == 1
+    coverage = result.report["coverage"]
+    assert (coverage["status"], coverage["listed"], coverage["checked"]) == (
+        "incomplete",
+        3,
+        2,
+    )
+    assert result.project("demo-shop")["coverage"]["status"] == "complete"
+    assert len(result.project("demo-shop")["findings"]) == 7
+    assert result.project("demo-blog")["coverage"]["status"] == "complete"
+    assert [item["id"] for item in result.project("demo-blog")["findings"]] == [
+        blog.exposure_id("site")
+    ]
+    locked = result.project("demo-locked")
+    assert locked["findings"] == []
+    assert locked["coverage"]["status"] == "incomplete"
+    assert locked["coverage"]["listed"] is None
+    assert {error["resource"] for error in locked["coverage"]["errors"]} == {
+        "demo-locked",
+        "projects/demo-locked service accounts",
+        "projects/demo-locked IAM policy",
+    }
+
+
+def test_a_project_with_cloud_run_off_is_a_complete_result(tmp_path):
+    cloud = FakeCloud(tmp_path)
+    cloud.project("demo-notes").turn_off_cloud_run()
+    result = cloud.scan("--project", "demo-notes", "--json")
+    assert result.exit_code == 0
+    assert result.findings == []
+    coverage = result.report["coverage"]
+    assert coverage["status"] == "complete"
+    assert coverage["api_enabled"] is False
+    assert (coverage["listed"], coverage["checked"]) == (0, 0)
+
+
+def test_a_gcloud_warning_makes_coverage_incomplete(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    complete = cloud.scan(*SCAN_SHOP)
+    shop.warn("run services list")
+    result = cloud.scan(*SCAN_SHOP)
+    assert result.exit_code == 1
+    assert result.finding_ids == complete.finding_ids
+    assert result.report["coverage"]["status"] == "incomplete"
+    [error] = result.report["coverage"]["errors"]
+    assert error["resource"] == "demo-shop"
+    assert "warned" in error["reason"]
+
+
+# The intent file
+
+
+def test_a_recorded_decision_marks_its_finding_intentional_next_time(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    first = cloud.scan(*SCAN_SHOP)
+    assert not any(finding["intentional"] for finding in first.findings)
+    cloud.record_intent(shop.exposure_id("web"), "the storefront is public")
+    second = cloud.scan(*SCAN_SHOP)
+    assert second.finding_ids == first.finding_ids
+    decided = {
+        finding["id"]: finding["intent_reason"]
+        for finding in second.findings
+        if finding["intentional"]
+    }
+    assert decided == {shop.exposure_id("web"): "the storefront is public"}
+    assert "intent_review" not in second.report
+
+
+def test_a_decision_about_a_deleted_key_is_listed_as_unmatched(tmp_path):
+    cloud, shop, key = small_app(tmp_path)
+    cloud.record_intent(shop.exposure_id("web"))
+    cloud.record_intent(shop.key_id(key), "the deploy script uses it")
+    assert "intent_review" not in cloud.scan(*SCAN_SHOP).report
+    shop.remove_key(key)
+    result = cloud.scan(*SCAN_SHOP)
+    assert result.exit_code == 0
+    assert result.report["intent_review"] == {
+        "unmatched_lines": [2],
+        "lines_omitted": 0,
+    }
+
+
+# Saving the report
+
+
+def test_json_file_is_owner_only_and_the_text_report_still_prints(tmp_path):
+    cloud, _, _ = small_app(tmp_path)
+    result = cloud.scan("--project", "demo-shop", "--json-file", "out/report.json")
+    assert result.exit_code == 0
+    assert "Exposure and access · demo-shop" in result.stdout
+    assert "7 findings: 7 need review, 0 intentional" in result.stdout
+    saved = cloud.workdir / "out" / "report.json"
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert len(json.loads(saved.read_text())["findings"]) == 7
+
+
+# The fake itself
+
+READS = {
+    ("projects", "list"): [],
+    ("projects", "get-iam-policy"): ["demo-shop"],
+    ("run", "services", "list"): ["--project=demo-shop"],
+    ("run", "services", "get-iam-policy"): [
+        "web",
+        "--region=us-central1",
+        "--project=demo-shop",
+    ],
+    ("iam", "service-accounts", "list"): ["--project=demo-shop"],
+    ("iam", "service-accounts", "keys", "list"): [
+        "--iam-account=deployer@demo-shop.iam.gserviceaccount.com",
+        "--project=demo-shop",
+    ],
+}
+
+
+def test_the_fake_answers_every_allowed_read(tmp_path):
+    # A command added to ALLOWED has to be taught to the fake as well.
+    assert set(READS) == gcloud.ALLOWED
+    cloud, _, _ = small_app(tmp_path)
+    for command, rest in READS.items():
+        result = cloud.gcloud(*command, *rest, "--format=json", "--quiet")
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", "services", "delete", "web", "--project=demo-shop"],
+        ["run", "deploy", "web", "--project=demo-shop"],
+        ["projects", "add-iam-policy-binding", "demo-shop", "--role=roles/owner"],
+        ["iam", "service-accounts", "keys", "create", "key.json"],
+        ["auth", "print-access-token"],
+    ],
+)
+def test_the_fake_refuses_and_logs_everything_else(tmp_path, command):
+    cloud, _, _ = small_app(tmp_path)
+    result = cloud.gcloud(*command, "--format=json", "--quiet")
+    assert result.exit_code != 0
+    assert result.stdout == ""
+    assert "unsupported command" in result.stderr
+    assert result.log == [[*command, "--format=json", "--quiet"]]
+
+
+def test_the_fake_hides_google_managed_keys_only_when_asked_for_user_keys(tmp_path):
+    # So a scanner that forgot --managed-by=user would report keys nobody made.
+    cloud, _, _ = small_app(tmp_path)
+    read = READS["iam", "service-accounts", "keys", "list"]
+    every = cloud.gcloud(
+        "iam", "service-accounts", "keys", "list", *read, "--format=json"
+    )
+    mine = cloud.gcloud(
+        "iam",
+        "service-accounts",
+        "keys",
+        "list",
+        *read,
+        "--managed-by=user",
+        "--format=json",
+    )
+    assert [key["keyType"] for key in json.loads(every.stdout)] == [
+        "SYSTEM_MANAGED",
+        "USER_MANAGED",
+    ]
+    assert [key["keyType"] for key in json.loads(mine.stdout)] == ["USER_MANAGED"]
