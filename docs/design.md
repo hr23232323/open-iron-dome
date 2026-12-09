@@ -61,6 +61,8 @@ All checks share one read of the project IAM policy. In the terminal, `--all-pro
 
 The dependency check (`scan --repo PATH --advisories PATH`) reads lockfiles and never runs a package manager. Each finding is one advisory against one locked version, and its evidence names up to five installed packages that ask for it (`required_by`): rule `repo.deps.known-vulnerability` or `repo.deps.malicious-package`, `provider: "repo"`, ID `<rule>:<lockfile>/<ecosystem>/<name>@<version>/<advisory>`. Records that databases publish for the same bug are merged through their aliases and named by the CVE when there is one. Severity is `high`, `medium` or `low` from the database's label, and `high` for malware. A repository report has `repo` in place of `project`, and its coverage lists the lockfiles read, the package count and the age of the advisory data. Anything unread makes coverage incomplete: an unsupported lockfile, a manifest without a lockfile, an unpinned requirement, an ecosystem with no advisory records. Lockfile and advisory text is untrusted and is validated or cleaned before it is reported. A repository is untrusted too: links, pipes and files that are too large or too deeply nested are named in coverage and not read.
 
+Advisory data goes stale: when an ecosystem's newest record is older than `--max-advisory-age` days (default 7), coverage is incomplete. The command never downloads the data. The dependency skill's `refresh-advisories.sh` does.
+
 Every report has `scanned_at`. `diff` uses it to refuse two reports given in the wrong order.
 
 ## Running before a PyPI release

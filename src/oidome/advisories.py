@@ -197,9 +197,9 @@ def load(path, wanted):
     """Read the records that mention a wanted (ecosystem, name) pair.
 
     Returns (records, total read, unreadable count, newest modified time,
-    ecosystems the data covers).
+    the newest modified time for each ecosystem the data covers).
     """
-    records, total, unreadable, newest, covered = [], 0, 0, "", set()
+    records, total, unreadable, newest, covered = [], 0, 0, "", {}
     for raw in _records(path, {ecosystem for ecosystem, _ in wanted}):
         total += 1
         try:
@@ -212,8 +212,11 @@ def load(path, wanted):
             unreadable += 1
             continue
         modified = record.get("modified")
-        if isinstance(modified, str) and re.fullmatch(r"[0-9T:.Z+-]{10,40}", modified):
-            newest = max(newest, modified)
+        if not isinstance(modified, str) or not re.fullmatch(
+            r"[0-9T:.Z+-]{10,40}", modified
+        ):
+            modified = ""
+        newest = max(newest, modified)
         affected = record.get("affected")
         if not isinstance(affected, list):
             continue
@@ -225,7 +228,7 @@ def load(path, wanted):
                 continue
             ecosystem, name = package.get("ecosystem"), package.get("name")
             if ecosystem in ECOSYSTEMS:
-                covered.add(ecosystem)
+                covered[ecosystem] = max(covered.get(ecosystem, ""), modified)
             if isinstance(name, str) and ecosystem == "PyPI":
                 name = pypi_name(name)
             if usable and not kept and (ecosystem, name) in wanted:

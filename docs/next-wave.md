@@ -35,15 +35,17 @@ One CLI, one report shape, one decision file.
 
 Lockfiles are matched against records in the [OSV format](https://ossf.github.io/osv-schema/), the open format that the GitHub Advisory Database, PyPI and the OpenSSF malicious-packages list all publish in. [OSV.dev](https://osv.dev) republishes all of them in one place.
 
-Matching is local: `--advisories PATH` names a folder or zip of records, and the scan reads nothing else. What is not decided is how the records get onto the machine, because OIDome promises to contact nothing but your cloud provider.
+Matching is local: `--advisories PATH` names a folder or zip of records, and the scan reads nothing else. The question was how the records get onto the machine, because OIDome promises to contact nothing but your cloud provider.
 
 | Option | What leaves the machine | Cost |
 |---|---|---|
-| **A. You download it.** Today's behaviour. | Nothing, from OIDome. | One manual step, or the agent runs `curl`. |
-| **B. OIDome downloads the public dump.** One file per ecosystem. | The ecosystem name, such as `npm`. Nothing about your packages. | 224 MB for npm and 39 MB for PyPI, measured 2026-12-09. Needs a cache. |
-| **C. OIDome asks the OSV API.** | Every package name and version, private ones included. | Small and fast. |
+| **A. The agent downloads it.** A script in the dependency skill fetches the public dump. | The ecosystem name, such as `npm`. Nothing about your packages. | 224 MB for npm and 39 MB for PyPI, measured 2026-12-09. |
+| **B. OIDome downloads the public dump itself.** | The same. | The same, and a change to a hard rule. |
+| **C. OIDome asks the OSV API.** | Every package name and version, private ones included. | Small and fast. No key, and its documentation says there is currently no rate limit. |
 
-Recommendation: B, with the promise reworded to "sends nothing about you". It needs the maintainer's decision because it changes a hard rule.
+Decided 2026-12-08: **A**. The skill's `refresh-advisories.sh` downloads the dumps and skips files newer than a day, and the owner can change the folder and the interval. The `oidome` command still makes no request of its own, so the hard rule stands as written. The scan marks coverage incomplete when an ecosystem's newest record is more than 7 days old, so a refresh that quietly fails cannot pass as a clean result.
+
+C stays open as a later, opt-in choice if downloading proves too heavy for scheduled runs. It would need the maintainer's decision, because it sends package names to a third party.
 
 The dump is large because 226,000 of npm's 234,000 records are malicious-package reports. That is also why it is worth having: those are the supply chain attacks.
 

@@ -399,6 +399,32 @@ def test_advisory_data_problems_make_coverage_incomplete(tmp_path, monkeypatch, 
     assert report["coverage"]["advisories"] == {"records": None, "newest": None}
 
 
+def test_old_advisory_data_makes_coverage_incomplete(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    repo = copy_repo("api", tmp_path)
+    data = Path(shutil.copytree(ADVISORIES, tmp_path / "advisories"))
+    for path in data.glob("*.json"):
+        record = json.loads(path.read_text())
+        # The npm records stay new. This repository has no npm packages.
+        if record["affected"][0]["package"]["ecosystem"] == "PyPI":
+            record["modified"] = "2020-03-01T00:00:00Z"
+        path.write_text(json.dumps(record))
+    report = scan(repo, capsys, data, expect=1)
+    (error,) = report["coverage"]["errors"]
+    assert error["resource"] == "advisory data" and re.fullmatch(
+        r"Its newest PyPI record is \d{4,} days old\. Refresh it and scan again\.",
+        error["reason"],
+    )
+    # What the old data does know is still reported.
+    assert len(report["findings"]) == 2
+
+    args = ["scan", "--repo", str(repo), "--advisories", str(data)]
+    assert main([*args, "--max-advisory-age", "100000", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["coverage"]["status"] == "complete"
+    with pytest.raises(SystemExit):
+        main([*args, "--max-advisory-age", "-1"])
+
+
 def test_hostile_text_never_reaches_the_report(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     repo = copy_repo("web-shop", tmp_path)

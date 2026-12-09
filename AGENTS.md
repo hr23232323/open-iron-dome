@@ -39,6 +39,7 @@ Tests live in `tests/`. Everything in them is made up:
 - `test_cli.py`, `test_repo.py` and `test_diff.py` run the CLI in-process.
 - `test_e2e.py` runs the real CLI as a subprocess against `fake_gcloud/`, using the builder in `fake_cloud.py`. Add a test there for every change a scan should notice.
 - `repos/` and `advisories/` hold made-up repositories and advisory records.
+- `test_refresh.py` runs the dependency skill's download script against a fake `curl`.
 
 ## How to work
 

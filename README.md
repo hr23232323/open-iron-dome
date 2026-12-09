@@ -27,7 +27,7 @@ oidome scan --repo . --advisories PATH_TO_ADVISORY_DATA
 oidome diff LAST_WEEK.json TODAY.json
 ```
 
-- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of records in the [OSV format](https://osv.dev), which you download yourself for now.
+- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill has a script that downloads and refreshes it.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify.
 
 For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
@@ -70,7 +70,8 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Changes: who added a key, grant or public setting | ○ | | | |
 | **Your code** | | | | |
 | Dependencies: locked versions with a published vulnerability or known malware (npm, Python) | | | ✅ | |
-| Dependencies: fetch advisory data for you | | ○ | | |
+| Dependencies: agent skill downloads and refreshes public advisory data | | | ✅ | |
+| Dependencies: ask an advisory API instead of downloading (opt-in) | ○ | | | |
 | Dependencies: pnpm, Yarn and other lockfiles | ○ | | | |
 | Dependencies: urgency signals, such as known exploitation | ○ | | | |
 | **Over time** | | | | |
@@ -99,7 +100,7 @@ Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) 
 
 - **Read-only.** OIDome never changes your cloud. Fixes are printed as commands for you to run.
 - **Local.** The CLI runs on your machine with your own cloud credentials. If a hosted coding agent reads the output, its provider may receive the findings.
-- **No telemetry.** The CLI makes network requests only to your cloud provider.
+- **No telemetry.** The CLI makes network requests only to your cloud provider. The dependency skill's script downloads public advisory data, and that request says nothing about you or your packages.
 
 ## Docs
 

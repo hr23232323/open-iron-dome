@@ -5,7 +5,7 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from oidome import advisories, cloud_run, deps, iam
 from oidome.gcloud import ReadError
@@ -22,6 +22,7 @@ SEVERITIES = ("high", "medium", "low", "info")
 REPO_PREFIX = "repo."
 # One old package version can match dozens of advisories, each its own finding.
 REPO_REPORT_LIMIT = 2000
+ADVISORY_AGE_LIMIT = 7  # days
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
@@ -249,7 +250,23 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
     return report
 
 
-def scan_repo(root, advisory_data, *, intent_lines=None, intent_reasons=None):
+def _days_old(timestamp):
+    """Days since an advisory timestamp, or None if it does not start with a date."""
+    try:
+        then = date.fromisoformat(timestamp[:10])
+    except ValueError:
+        return None
+    return (datetime.now(UTC).date() - then).days
+
+
+def scan_repo(
+    root,
+    advisory_data,
+    *,
+    max_advisory_age=ADVISORY_AGE_LIMIT,
+    intent_lines=None,
+    intent_reasons=None,
+):
     """Match a repository's locked dependency versions against advisory records."""
     packages, lockfiles, errors = deps.collect(root)
     wanted = {(package["ecosystem"], package["name"]) for package in packages}
@@ -258,14 +275,20 @@ def scan_repo(root, advisory_data, *, intent_lines=None, intent_reasons=None):
         records, total, unreadable, newest, covered = advisories.load(
             advisory_data, wanted
         )
-        # Without records for an ecosystem, "nothing found" would mean nothing.
-        for ecosystem in sorted({ecosystem for ecosystem, _ in wanted} - covered):
-            errors.append(
-                {
-                    "resource": "advisory data",
-                    "reason": f"It holds no records for {ecosystem} packages.",
-                }
-            )
+        for ecosystem in sorted({ecosystem for ecosystem, _ in wanted}):
+            age = _days_old(covered.get(ecosystem, ""))
+            if ecosystem not in covered:
+                # Without records, "nothing found" would mean nothing.
+                reason = f"It holds no records for {ecosystem} packages."
+            elif age is not None and age > max_advisory_age:
+                # New advisories are published daily. Old data misses them.
+                reason = (
+                    f"Its newest {ecosystem} record is {age} days old. "
+                    "Refresh it and scan again."
+                )
+            else:
+                continue
+            errors.append({"resource": "advisory data", "reason": reason})
         if unreadable:
             errors.append(
                 {

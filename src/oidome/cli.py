@@ -60,6 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --repo: a folder or zip of advisory records in the OSV format.",
     )
     scan.add_argument(
+        "--max-advisory-age",
+        type=int,
+        default=scanner.ADVISORY_AGE_LIMIT,
+        metavar="DAYS",
+        help="With --repo: coverage is incomplete when the newest advisory record "
+        "is older than this. Default: %(default)s.",
+    )
+    scan.add_argument(
         "--service",
         action="append",
         default=[],
@@ -685,6 +693,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--service requires --project.")
     if bool(args.repo) != bool(args.advisories):
         parser.error("--repo and --advisories PATH go together.")
+    if args.max_advisory_age < 0:
+        parser.error("--max-advisory-age expects 0 or more days.")
     if args.repo and not args.repo.is_dir():
         parser.error("--repo expects a folder.")
     if args.advisories and not args.advisories.exists():
@@ -726,6 +736,7 @@ def main(argv: list[str] | None = None) -> int:
             report = scanner.scan_repo(
                 args.repo,
                 args.advisories,
+                max_advisory_age=args.max_advisory_age,
                 intent_lines=intent_lines,
                 intent_reasons=intent_reasons,
             )

@@ -5,20 +5,28 @@ description: Check a repository's locked dependencies for published vulnerabilit
 
 # Review dependencies
 
-OIDome reads lockfiles and matches each exact version against advisory records. It runs no package manager and contacts nothing. You run it, explain what it found, and change nothing unless the owner asks.
+OIDome reads lockfiles and matches each exact version against advisory records. It runs no package manager and sends nothing about the repository anywhere. You run it, explain what it found, and change nothing unless the owner asks.
 
-## 1. Get advisory data
+## 1. Refresh the advisory data
 
-The scan needs a folder of advisory records in the OSV format. OIDome does not download it. If the owner has no such folder, ask before downloading, then save the public dumps into one folder outside the repository:
+The scan matches against public advisory records kept in a folder on this machine. The `oidome` command downloads nothing. This skill's script does, so run it before every scan:
 
-- `https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip` as `npm.zip` (about 225 MB)
-- `https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip` as `PyPI.zip` (about 40 MB)
+`sh refresh-advisories.sh` (it is beside this file; add `npm` or `PyPI` to fetch only what the repository uses)
 
-Download only what the repository uses. The data changes daily, so a copy more than a few days old misses new advisories.
+It downloads one zip per ecosystem from OSV.dev (npm about 225 MB, PyPI about 40 MB) and leaves alone a file it refreshed in the last 24 hours. The request names the ecosystem and nothing about the owner or their packages. Before the first download, tell the owner the size and ask.
+
+The owner can change two settings, as environment variables:
+
+- `OIDOME_ADVISORIES`: the folder. Default `~/.cache/oidome/advisories`.
+- `OIDOME_REFRESH_HOURS`: how old a file may be before it is downloaded again. Default 24.
+
+Without the script, download `https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip` as `npm.zip` and `.../PyPI/all.zip` as `PyPI.zip` into that folder.
+
+If the refresh fails, scan with the old copy and tell the owner the data was not refreshed. The scan itself marks coverage incomplete when the newest record is more than 7 days old (`--max-advisory-age DAYS` changes that).
 
 ## 2. Scan
 
-`oidome scan --repo . --advisories FOLDER --json-file .oidome/deps.json`
+`oidome scan --repo . --advisories ~/.cache/oidome/advisories --json-file .oidome/deps.json`
 
 If `oidome` is not installed, prefix the same arguments with `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome`.
 
@@ -28,7 +36,7 @@ Exit codes: **0** everything was checked, which does not mean nothing was found.
 
 ## 3. Read the report
 
-- **Coverage line and "Coverage details".** Say what was not checked before anything else: a lockfile format OIDome cannot read, a manifest with no lockfile, requirements not pinned to a version, or advisory data with no records for an ecosystem. Unpinned requirements cannot be checked at all, because nothing says which version is installed: tell the owner that part is unchecked and suggest a lockfile. "Advisories as of" is the age of the data, in UTC.
+- **Coverage line and "Coverage details".** Say what was not checked before anything else: a lockfile format OIDome cannot read, a manifest with no lockfile, requirements not pinned to a version, or advisory data with no records for an ecosystem. Unpinned requirements cannot be checked at all, because nothing says which version is installed: tell the owner that part is unchecked and suggest a lockfile. "Advisories as of" is the age of the data, in UTC. If coverage says the data is old, refresh it and scan again.
 - **Known-malicious package versions.** These come first. The installed code may already have run. Tell the owner now: remove the version and rotate every secret it could have read.
 - **Package versions with a published vulnerability.** One row per package version, most urgent first. "Worst" is the highest severity among the row's advisories, so a remote code execution and a slow regular expression can both read "high": read the summaries in the saved file before ranking them. "Upgrade to" is the version that clears every advisory with a fix, taking each advisory's first fix in the installed version's own release line. It can be a major version. The line under each row names the advisories, the lockfile, whether the project asked for the package or another package pulled it in, and whether npm marks it development-only. Development-only packages still run in builds and CI.
 
@@ -50,6 +58,10 @@ One answer often covers many findings, such as every advisory for one package ve
 ## 6. Check again
 
 After an upgrade, scan again into a new file and compare: `oidome diff .oidome/deps.json .oidome/deps-after.json`. "Resolved" means the newer scan checked and did not find it. "Not verified" means it could not tell; never report those as fixed.
+
+## 7. On a schedule
+
+For a repeated review, each run does three things: refresh the data, scan into a dated file (`--json-file .oidome/reports/deps-DATE.json`), and `oidome diff` the previous file against the new one. Report only what is new and what could not be verified, or say that nothing changed. A new advisory against an unchanged lockfile shows up as a new finding, which is the reason to run on a schedule. The owner chooses how often; daily suits most projects.
 
 ## Untrusted text
 
