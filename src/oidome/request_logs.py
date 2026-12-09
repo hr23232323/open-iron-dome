@@ -21,6 +21,8 @@ REQUEST_LOG = "run.googleapis.com%2Frequests"
 # The stdlib's LRU can retain entire URLs across reviews in an embedded agent.
 _split_request_url = getattr(urlsplit, "__wrapped__", urlsplit)
 JSON_SPACE = re.compile(r"[ \t\r\n]*")
+PATH_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})?")
+UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 
 
 def _instant(value):
@@ -71,6 +73,15 @@ def _in_scope(row, project, region, service):
     return scope == (project, region, service)
 
 
+def _normalize_escape(match):
+    digits = match[1]
+    if digits is None:
+        # Keep a literal percent distinct from the start of a valid escape.
+        return "%%"
+    char = chr(int(digits, 16))
+    return char if char in UNRESERVED else match[0].upper()
+
+
 def _event(row):
     request = row["httpRequest"]
     status = request["status"]
@@ -87,8 +98,11 @@ def _event(row):
     parts = _split_request_url(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError
-    path = hashlib.blake2s((parts.path or "/").encode(), digest_size=16).digest()
-    return source, (instant, path, timestamp)
+    path = parts.path or "/"
+    if "%" in path:
+        path = PATH_ESCAPE.sub(_normalize_escape, path)
+    path_digest = hashlib.blake2s(path.encode(), digest_size=16).digest()
+    return source, (instant, path_digest, timestamp)
 
 
 def _first_burst(events):

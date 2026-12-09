@@ -139,7 +139,7 @@ CrowdSec uses distinct paths grouped by source and destination for a similar sig
 
 Zero usable 404s can come from scoped requests with other statuses, foreign rows, or an empty export. The CLI counts scoped requests, outside-scope rows, and unclassified rows separately. A scoped request with unusable evidence still counts toward scope and makes coverage incomplete. Empty and foreign exports can be processed successfully while leaving service traffic unknown.
 
-One catalog fixture triggered a burst for eight percent-encoded spellings of the same three-letter path. The next benchmark should group equivalent spellings of unreserved characters and preserve distinct path separators. [URI percent-encoding normalization](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.2)
+Eight percent-encoded spellings of one synthetic catalog path previously triggered a burst. For distinct-path counting, the rule now decodes percent-encoded unreserved ASCII (letters, digits and `-._~`) in one pass and ignores hex digit case in other valid escapes. Path letter case, slashes, escaped reserved characters and non-ASCII octets retain their identity. [URI percent-encoding normalization](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2)
 
 Synthetic fixtures compare adjacent and overlapping exports with a single combined export. Coverage applies only to supplied rows. Arrival gaps, rows dropped before export, and ingestion lag require outside evidence. Request logs and container logs have different producers. [Cloud Run logging](https://docs.cloud.google.com/run/docs/logging)
 

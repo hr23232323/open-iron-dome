@@ -7,6 +7,7 @@ codes and what a change in the cloud does to the report.
 """
 
 import fcntl
+import itertools
 import json
 import re
 import stat
@@ -1355,6 +1356,57 @@ def run_request_log_cli(*paths, json_output=True):
         capture_output=True,
         timeout=10,
     )
+
+
+@pytest.mark.parametrize(
+    ("paths", "match_at"),
+    [
+        (
+            [
+                "/catalog/" + "".join(letters)
+                for letters in itertools.product(
+                    ("a", "%61"), ("b", "%62"), ("c", "%63")
+                )
+            ],
+            None,
+        ),
+        (
+            [
+                "/a%2Fb",
+                "/a%2fb",
+                "/a/b",
+                "/A/b",
+                "/a//b",
+                "/a%252Fb",
+                "/a%C3%A9",
+                "/aé",
+                "/a%2%46b",
+            ],
+            "2025-01-01T12:00:08Z",
+        ),
+    ],
+)
+def test_request_log_cli_counts_equivalent_paths_once(tmp_path, paths, match_at):
+    from test_request_logs import row
+
+    rows = []
+    for index, request_path in enumerate(paths):
+        entry = row(index)
+        entry["httpRequest"]["requestUrl"] = f"https://store.example.test{request_path}"
+        rows.append(entry)
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps(rows))
+
+    result = run_request_log_cli(export)
+
+    assert result.returncode == 0
+    assert not result.stderr
+    report = json.loads(result.stdout)
+    assert report["coverage"]["complete"]
+    assert report["coverage"]["usable_404s"] == len(paths)
+    assert report["matching_sources"] == int(match_at is not None)
+    assert report["first_match_at"] == match_at
+    assert "store.example.test" not in result.stdout
 
 
 @pytest.mark.parametrize("kind", ["empty", "foreign", "scoped"])
