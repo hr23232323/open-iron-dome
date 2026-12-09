@@ -35,7 +35,11 @@ SERVICE_FORMAT = (
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
 # Principals that make a grant public. allAuthenticatedUsers is any Google account.
-PUBLIC_MEMBERS = ("allUsers", "allAuthenticatedUsers")
+PUBLIC_AUDIENCES = {
+    "allUsers": "anonymous",
+    "allAuthenticatedUsers": "signed-in",
+}
+INVOKER_DISABLED_EVIDENCE = "Invoker IAM check disabled"
 # Predefined roles that include run.routes.invoke. Custom roles are not covered.
 INVOKE_ROLES = frozenset(
     {
@@ -62,9 +66,10 @@ def _service_id(metadata):
 
 
 def _public_grant(policy):
-    """Return "<member> has <role>" for a public grant that allows invocation."""
+    """Return the member and role of the broadest unconditional public grant."""
     if not isinstance(policy, dict) or not isinstance(policy.get("bindings", []), list):
         raise ReadError("Invalid IAM policy.")
+    grants = {}
     for binding in policy.get("bindings", []):
         if not isinstance(binding, dict) or not isinstance(binding.get("role"), str):
             raise ReadError("Invalid IAM binding.")
@@ -72,9 +77,12 @@ def _public_grant(policy):
             members = binding.get("members")
             if not isinstance(members, list):
                 raise ReadError("Missing IAM members.")
-            for member in PUBLIC_MEMBERS:
+            for member in PUBLIC_AUDIENCES:
                 if member in members:
-                    return f"{member} has {binding['role']}"
+                    grants.setdefault(member, binding["role"])
+    for member in PUBLIC_AUDIENCES:
+        if member in grants:
+            return member, grants[member]
     return None
 
 
@@ -142,7 +150,11 @@ def _evidence(project, region, name, annotations):
         raise ReadError("Unrecognized ingress setting.")
     disabled = annotations.get(INVOKER_DISABLED, "false")
     if disabled == "true":
-        return {"ingress": ingress, "invocation": "Invoker IAM check disabled"}
+        return {
+            "ingress": ingress,
+            "invocation": INVOKER_DISABLED_EVIDENCE,
+            "audience": PUBLIC_AUDIENCES["allUsers"],
+        }
     if disabled != "false":
         raise ReadError("Unrecognized Invoker IAM setting.")
     policy, warned = _read(
@@ -159,7 +171,14 @@ def _evidence(project, region, name, annotations):
     if warned:
         raise ReadError("gcloud warned while reading the service policy.")
     grant = _public_grant(policy)
-    return {"ingress": ingress, "invocation": grant} if grant else None
+    if grant is None:
+        return None
+    member, role = grant
+    return {
+        "ingress": ingress,
+        "invocation": f"{member} has {role}",
+        "audience": PUBLIC_AUDIENCES[member],
+    }
 
 
 def add_identity(result, roles):

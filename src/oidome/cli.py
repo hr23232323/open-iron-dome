@@ -592,6 +592,9 @@ def _diff_note(entry):
     if "severity" in changes:
         severity = changes["severity"]
         parts.append(f"severity {severity['new']}, was {severity['old']}")
+    if "audience" in changes:
+        audience = changes["audience"]
+        parts.append(f"audience {audience['new']}, was {audience['old']}")
     if "intentional" in changes:
         now = changes["intentional"]["new"]
         parts.append("now intentional" if now else "no longer intentional")
@@ -679,7 +682,7 @@ def _print_diff(result):
     )
     _print_diff_group(
         "Changed",
-        "In both reports, with a different severity or review.",
+        "In both reports, with a different severity, audience or review decision.",
         changed,
         color,
         "Change",

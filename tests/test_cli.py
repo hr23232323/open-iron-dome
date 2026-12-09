@@ -115,6 +115,7 @@ def test_scan_evaluates_service_settings(monkeypatch, capsys):
     assert store["evidence"] == {
         "ingress": "all",
         "invocation": "Invoker IAM check disabled",
+        "audience": "anonymous",
     }
     assert worker["evidence"]["invocation"] == "allUsers has roles/run.invoker"
     assert [args[4] for args in commands[1:]] == ["worker", "private"]

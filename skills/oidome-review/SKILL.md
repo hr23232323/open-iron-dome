@@ -23,7 +23,7 @@ For recurring dependency review of one repository, use the [dependency skill's s
 
 - `coverage`: read this first. `service_accounts` counts the accounts whose keys were checked. An app scan leaves out keys and project access. `errors` lists each failed read with a `reason` and often a `debug_command` the owner can run. `api_enabled: false` means the Cloud Run API is off, so the project has no services.
 - `findings`: one per decision. Those still needing a decision come first, confirmed ones last. `intentional` says whether the owner already confirmed a finding, and `intent_reason` holds their reason. Each has a `rule`:
-  - `gcp.cloud-run.unrestricted-invoker` (`info`): a service anyone on the internet can call. `info` because many are meant to be public; it still needs the owner's answer. `evidence` says why it matched. `context` holds its `urls`, `last_ready_transition_at` (usually the last deploy), last modifier, and runtime account with its project roles.
+  - `gcp.cloud-run.unrestricted-invoker` (`info`): a service that anyone or any signed-in Google account can call. `info` because many are meant to be public; it still needs the owner's answer. `evidence` says why it matched. `context` holds its `urls`, `last_ready_transition_at` (usually the last deploy), last modifier, and runtime account with its project roles.
   - `gcp.cloud-run.public-broad-identity` (`high`): a public service whose runtime account has a broad role on the project. Broad roles are Owner, Editor, and the two that can rewrite the project's access policy: Project IAM Admin and Security Admin. It has the same `resource` as that service's exposure finding, so look there for the context.
   - `gcp.iam.user-managed-key`: a downloadable service account key. `evidence` holds its account, creation date, expiry (`null` means never) and the account's project roles. `high` when those include a broad role.
   - `gcp.iam.broad-project-role`: a member holding a broad role on the project. `evidence` holds the `member`, its `member_type` and the `role`. `high` when the member is public.
@@ -37,7 +37,7 @@ When coverage is incomplete, say which reads failed and keep the findings you ha
 
 Start with findings where `intentional` is false.
 
-- **Access.** Say whether anyone can call it (`allUsers`, or "Invoker IAM check disabled", which skips the permission check entirely) or any Google account can (`allAuthenticatedUsers`). Public invocation does not mean the app has no login of its own.
+- **Access.** Use `evidence.audience` to say whether anyone can call it (`allUsers`, or "Invoker IAM check disabled", which skips the permission check entirely) or any Google account can (`allAuthenticatedUsers`). Public invocation does not mean the app has no login of its own.
 - **Callers.** Use deployment config and caller code when available. Search for every address in `context.urls` and for custom domains. A browser calling a service explains why it needs a route, not that it should skip authentication.
 - **Runtime identity.** A public service is as dangerous as the account it runs as. Raise `public-broad-identity` findings first and name the roles in `evidence.broad_roles`. For other services, `context.runtime_account_project_roles` lists the account's project roles: an empty list means none at project level, and `null` means the project policy could not be read, so check `coverage.errors`. Grants on single resources are not shown.
 - **Use.** An old deploy time or a missing repo reference does not show a service is unused. Recent requests do. This counts them by method, status, address and client, without query strings, which can carry tokens:
@@ -84,7 +84,7 @@ For an existing local scheduler, set the command above as a one-shot job under t
 
 - `baseline` (exit 0) — summarize existing findings and coverage from `report`.
 - `unchanged` (exit 0) — stay quiet.
-- `changed` (exit 0) — summarize additions, confirmed resolutions, severity and intent changes, and newly visible projects from `diff`.
+- `changed` (exit 0) — summarize additions, confirmed resolutions, severity and intent changes, and newly visible projects from `diff`. Surface `changes.audience` even for intentional findings. A legacy signed-in grant alone may have hidden an anonymous grant, so the absence of an audience change in an older comparison does not establish identical reach.
 - `incomplete` (exit 1) — report gaps and any unverified resolutions from `report` and `diff`. The previous baseline stays in place.
 - Exit 2 — surface the argument or state error from stderr. Retry a lock conflict after the active review finishes.
 

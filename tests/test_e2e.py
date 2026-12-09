@@ -715,6 +715,97 @@ def test_repo_review_failed_update_preserves_state(tmp_path, fault):
         assert json.loads(retry.stdout)["status"] == "changed"
 
 
+def test_public_audience_review_and_diff(tmp_path):
+    cloud = FakeCloud(tmp_path)
+    shop = cloud.project("demo-shop")
+    shop.service("web")
+    service = shop.data["services"][0]
+    signed_in = {"role": "roles/run.invoker", "members": ["allAuthenticatedUsers"]}
+    anonymous = {"role": "roles/run.servicesInvoker", "members": ["allUsers"]}
+    service["bindings"] = [
+        signed_in,
+        {**anonymous, "condition": {"expression": "true"}},
+    ]
+    finding_id = shop.exposure_id("web")
+    cloud.record_intent(finding_id, "fixture decision")
+    cli = [sys.executable, "-m", "oidome"]
+    review = [
+        *cli,
+        "review",
+        "--project",
+        shop.id,
+        "--service",
+        "web",
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+
+    def run(command, *options, code=0):
+        result = cloud._run([*command, *options])
+        assert result.returncode == code, result.stderr
+        return result.stdout
+
+    baseline = json.loads(run(review, "--json"))
+    assert baseline["status"] == "baseline"
+    old = tmp_path / "old.json"
+    new = tmp_path / "new.json"
+    old.write_text(json.dumps(baseline["report"]))
+    assert baseline["report"]["findings"][0]["evidence"]["audience"] == "signed-in"
+
+    service["bindings"] = [signed_in, anonymous]
+    widened = json.loads(run(review, "--json"))
+    [row] = widened["diff"]["changed"]
+    assert widened["status"] == "changed"
+    assert row["id"] == finding_id
+    assert row["intentional"] and row["intent_reason"] == "fixture decision"
+    assert row["changes"] == {"audience": {"old": "signed-in", "new": "anonymous"}}
+    assert not widened["diff"]["new_findings"]
+    assert not widened["diff"]["resolved_findings"]
+    new.write_text(
+        run([*cli, "scan", "--project", shop.id, "--service", "web"], "--json")
+    )
+    compare = [*cli, "diff", str(old), str(new)]
+    assert json.loads(run(compare, "--json"))["changed"] == [row]
+    assert "audience anonymous, was signed-in" in " ".join(run(compare).split())
+
+    service["bindings"].reverse()
+    assert run(review) == ""
+    service["invoker_iam_disabled"] = "true"
+    service["bindings"] = [signed_in]
+    assert run(review) == ""
+    service["invoker_iam_disabled"] = "false"
+    shop.deny("run services get-iam-policy", "web")
+    partial = json.loads(run(review, "--json", code=1))
+    assert partial["status"] == "incomplete"
+    assert partial["diff"]["not_verified"][0]["id"] == finding_id
+    assert not partial["diff"]["changed"]
+    cloud.faults.clear()
+    assert "audience signed-in, was anonymous" in " ".join(run(review).split())
+    assert run(review) == ""
+
+    # The old format proved anonymous reach, but a first-matched signed-in
+    # binding could have hidden a broader grant.
+    saved = baseline["report"]
+    evidence = saved["findings"][0]["evidence"]
+    del evidence["audience"]
+    old.write_text(json.dumps(saved))
+    assert json.loads(run(compare, "--json"))["changed"] == []
+    new.write_text(
+        run([*cli, "scan", "--project", shop.id, "--service", "web"], "--json")
+    )
+    for invocation in ("allUsers has roles/run.admin", "Invoker IAM check disabled"):
+        evidence["invocation"] = invocation
+        old.write_text(json.dumps(saved))
+        assert "audience signed-in, was anonymous" in " ".join(run(compare).split())
+
+    evidence["invocation"] = "allUsers has roles/run.admin\x1b[31m"
+    evidence["audience"] = "unchecked audience\x1b[31m"
+    old.write_text(json.dumps(saved))
+    output = run(compare)
+    assert "Nothing changed" in output
+    assert "unchecked audience" not in output and "\x1b" not in output
+
+
 def test_cloud_review_keeps_project_service_and_inventory_scopes_separate(tmp_path):
     cloud, shop, _ = small_app(tmp_path)
     cloud.project("demo-blog").service("site", public=True)

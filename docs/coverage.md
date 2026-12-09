@@ -62,6 +62,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 
 `oidome diff OLD NEW` compares two saved reports from any scope. A finding missing from the newer report counts as resolved only when that scan was complete, ran the same check and was not shortened. Otherwise it is listed as not verified.
 
+- Diff and review show changes between confirmed signed-in and anonymous audiences under the same public service finding ID. Older reports can prove anonymous reach, but a first-matched signed-in grant may have hidden an anonymous grant. Comparisons with missing or inconclusive audience evidence skip the audience change. [Cloud Run access](https://docs.cloud.google.com/run/docs/securing/managing-access) · [IAM principals](https://docs.cloud.google.com/iam/docs/principals-overview)
 - Coverage is per project. One unreadable policy makes every missing finding in that project not verified.
 - A cloud report keeps at most 100 findings per project. A project over that can never show a finding as resolved.
 - An unreadable project policy lowers a key's severity to info, which shows up as a severity change.
@@ -126,7 +127,6 @@ These are proposed offline cases for the areas above. Each should run through th
 
 | Area | What the owner needs to know | Acceptance case |
 |---|---|---|
-| Cloud Run exposure | Did a service that required a signed-in caller start accepting anonymous requests? | Change a service-level invoker grant from `allAuthenticatedUsers` to `allUsers`. Report the change against the existing finding. Reordering overlapping grants leaves the effective audience unchanged. [Cloud Run access](https://docs.cloud.google.com/run/docs/securing/managing-access) · [IAM principals](https://docs.cloud.google.com/iam/docs/principals-overview) |
 | Runtime identity | Which identity can we actually attribute to traffic during a rollout? | Split synthetic traffic between an older revision and the latest template. Report the template identity as such and mark the older identity unknown when the permitted reads cannot establish it. Any additional read needs maintainer approval. [Cloud Run traffic splitting](https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration) |
 | Dependency review | Did the owner fix a package, or did its advisory acquire a CVE alias? | Keep the lockfile fixed, then add a CVE alias to the same OSV record. A repeat review should preserve the history of the installed vulnerability. A second record linked only through `related` must remain distinct. [OSV record identity](https://ossf.github.io/osv-schema/#aliases-field) |
 | Dependency prioritization | Which installed vulnerabilities have documented exploitation in the wild? | Join a locally supplied CISA catalog to exact CVE IDs and verified aliases. Adding a matching entry should surface a priority change with its source date. Missing or unreadable catalog data should leave exploitation status unknown. Keep advisory severity separate. [CISA's KEV data](https://github.com/cisagov/kev-data) |

@@ -108,6 +108,9 @@ def service_json(number, service):
             "labels": {"cloud.googleapis.com/location": region},
             "annotations": {
                 "run.googleapis.com/ingress": service["ingress"],
+                "run.googleapis.com/invoker-iam-disabled": service.get(
+                    "invoker_iam_disabled", "false"
+                ),
                 "run.googleapis.com/urls": json.dumps(urls),
                 "serving.knative.dev/lastModifier": "dev@example.test",
             },

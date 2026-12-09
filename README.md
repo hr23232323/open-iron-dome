@@ -29,7 +29,7 @@ oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/s
 ```
 
 - **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill has a script that downloads and refreshes it.
-- **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify.
+- **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
 Use **`review`** with the same scope options as `scan` to keep a private local baseline and see changes on later runs. It keeps the last complete, untruncated observation. The dependency and cloud skills show how to run it on an owner-chosen schedule. [Dependency recipe](skills/oidome-deps/SKILL.md#7-on-a-schedule) · [Cloud recipe](skills/oidome-review/SKILL.md#7-say-what-changed-since-last-time)
 

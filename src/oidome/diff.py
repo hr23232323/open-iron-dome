@@ -7,6 +7,8 @@ hand-edited, and the names inside findings can be written by an attacker.
 import json
 import re
 
+from oidome import cloud_run
+
 # A report holds at most 100 findings per project, so this leaves plenty of room.
 MAX_BYTES = 100 * 1024 * 1024
 ID_LIMIT = 500
@@ -188,6 +190,29 @@ def _gap(finding, project, exact_scope):
     return None
 
 
+def _public_audience(finding):
+    """Return a known audience for a Cloud Run exposure finding."""
+    if finding["rule"] != cloud_run.RULE:
+        return None
+    evidence = finding.get("evidence")
+    if not isinstance(evidence, dict) or evidence.get("ingress", "all") != "all":
+        return None
+    if "audience" in evidence:
+        for audience in cloud_run.PUBLIC_AUDIENCES.values():
+            if evidence["audience"] == audience:
+                return audience
+        return None
+
+    # Older scans reported the first matching binding. Only anonymous reach
+    # is conclusive because a signed-in grant could have hidden an allUsers grant.
+    invocation = evidence.get("invocation")
+    if invocation == cloud_run.INVOKER_DISABLED_EVIDENCE or any(
+        invocation == f"allUsers has {role}" for role in cloud_run.INVOKE_ROLES
+    ):
+        return cloud_run.PUBLIC_AUDIENCES["allUsers"]
+    return None
+
+
 def compare(old, new, *, exact_scope=False):
     """Compare two validated reports. Findings are matched by ID."""
     times = [report.get("scanned_at") for report in (old, new)]
@@ -219,6 +244,10 @@ def compare(old, new, *, exact_scope=False):
             for key in ("severity", "intentional")
             if before[key] != finding[key]
         }
+        old_audience = _public_audience(before)
+        new_audience = _public_audience(finding)
+        if old_audience and new_audience and old_audience != new_audience:
+            changes["audience"] = {"old": old_audience, "new": new_audience}
         if changes:
             changed.append(_entry(finding, project, changes=changes))
         else:
