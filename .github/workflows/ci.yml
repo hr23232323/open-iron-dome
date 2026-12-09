@@ -19,3 +19,5 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run pytest
+      - name: Check peak memory on the dense request-log fixture
+        run: uv run python benchmarks/request-log-memory/check.py dense
