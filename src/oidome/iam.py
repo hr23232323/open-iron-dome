@@ -2,7 +2,7 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from oidome.gcloud import ReadError, read
 
@@ -143,7 +143,7 @@ def collect_keys(result, progress):
     with ThreadPoolExecutor(max_workers=KEY_WORKERS) as pool:
         outcomes = list(pool.map(keys_of, valid))
 
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     for (email, account_disabled), keys in zip(valid, outcomes, strict=True):
         account = f"projects/{project}/serviceAccounts/{email}"
         if isinstance(keys, ReadError):
