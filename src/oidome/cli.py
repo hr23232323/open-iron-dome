@@ -8,7 +8,16 @@ import textwrap
 from itertools import zip_longest
 from pathlib import Path
 
-from oidome import __version__, advisories, cloud_run, diff, iam, review, scanner
+from oidome import (
+    __version__,
+    advisories,
+    cloud_run,
+    diff,
+    iam,
+    request_logs,
+    review,
+    scanner,
+)
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
@@ -120,6 +129,21 @@ def build_parser() -> argparse.ArgumentParser:
     _add_scan_options(repeat)
     repeat.add_argument("--state-dir", type=Path, required=True, metavar="PATH")
     repeat.add_argument("--json", action="store_true", help="Print the review as JSON.")
+
+    logs = commands.add_parser(
+        "logs", help="Review a local Cloud Run request-log export."
+    )
+    logs.add_argument(
+        "file",
+        type=Path,
+        metavar="EXPORT.json",
+        help="Local JSON array, or - for stdin.",
+    )
+    logs.add_argument("--project", required=True)
+    logs.add_argument("--service", required=True, metavar="REGION/NAME")
+    logs.add_argument(
+        "--json", action="store_true", help="Print aggregate evidence as JSON."
+    )
 
     return parser
 
@@ -774,8 +798,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "diff":
         return _run_diff(args)
-    if args.project and not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project):
+    if args.project is not None and not re.fullmatch(
+        r"[a-z0-9][a-z0-9.:\-]*", args.project
+    ):
         parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
+    if args.command == "logs":
+        scope = args.service.split("/")
+        if len(scope) != 2 or not all(cloud_run.IDENTIFIER.fullmatch(x) for x in scope):
+            parser.error("--service expects REGION/NAME.")
+        result = request_logs.analyze(args.file, args.project, *scope)
+        coverage = result["coverage"]
+        if args.json:
+            print(json.dumps(result))
+        else:
+            print(
+                f"{args.project} {args.service} — "
+                f"{result['matching_sources']} source(s) "
+                f"reached {result['distinct_paths_required']} distinct 404 paths "
+                f"in {result['window_seconds']} seconds."
+            )
+            print(
+                f"Reviewed {coverage['rows_checked']} export rows, "
+                f"including {coverage['usable_404s']} usable 404 requests."
+            )
+            if result["first_match_at"]:
+                print(f"First threshold crossing at {result['first_match_at']}.")
+            if coverage["errors"]:
+                print("Incomplete export review: " + ", ".join(coverage["errors"]))
+        return 0 if coverage["complete"] else 1
     if args.service and not args.project:
         parser.error("--service requires --project.")
     if bool(args.repo) != bool(args.advisories):

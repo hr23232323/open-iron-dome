@@ -1089,3 +1089,36 @@ def test_review_recognizes_a_new_cve_alias_across_invocations(tmp_path):
     assert result["status"] == "unchanged"
     assert result["diff"]["unchanged"] == 1
     assert result["diff"]["new_findings"] == result["diff"]["resolved_findings"] == []
+
+
+def test_request_log_cli_reports_only_aggregate_evidence(tmp_path):
+    from test_request_logs import row
+
+    rows = [row(i) for i in range(8)]
+    rows.append({"textPayload": "never-echo-this"})
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps(rows))
+    options = ["--project", "demo-shop", "--service", "us-central1/web"]
+    command = [sys.executable, "-m", "oidome", "logs"]
+    for source in (str(path), "-"):
+        result = subprocess.run(
+            [*command, source, *options, "--json"],
+            input=path.read_text() if source == "-" else None,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        assert result.returncode == 1
+        report = json.loads(result.stdout)
+        assert report["matching_sources"] == 1
+        assert report["coverage"]["errors"] == ["unusable_entries"]
+        assert not result.stderr
+        for private in ("private-marker", "192.0.2.14", "/item/", "never-echo-this"):
+            assert private not in result.stdout
+    path.write_text(json.dumps(rows[:-1]))
+    result = subprocess.run(
+        [*command, str(path), *options], text=True, capture_output=True, timeout=10
+    )
+    assert result.returncode == 0
+    assert "1 source(s) reached 8 distinct 404 paths" in result.stdout
+    assert "2025-01-01T12:00:07Z" in result.stdout

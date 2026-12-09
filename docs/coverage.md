@@ -114,7 +114,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 - The skill installs from the head of `main` with `uvx`. There is no tagged release to pin to yet.
-- The agent has to find real use in request logs itself. The scan reads no logs.
+- The exposure skill checks real use manually. The offline request-log rule below covers one traffic pattern.
 - A scan cannot be limited to some checks. An agent asked only about access still gets the Cloud Run tables.
 - The key and access tables show only broad roles. An account's other roles are in the JSON.
 
@@ -125,6 +125,16 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 - One project with 13 service accounts takes about 30 seconds, and 27 projects take 15 to 40. Most of that is gcloud start-up, once per read.
 
 ## Next depth benchmarks
+
+### Request and application logs
+
+`oidome logs` checks a local export for eight distinct 404 paths from one reported client address within 60 seconds on one service. Synthetic tests cover query variants, interleaved clients, reversed exports and nanosecond window boundaries. Live accuracy and useful thresholds still need validation on an owner-selected service. Google documents that Private Google Access can report a shared `0.0.0.0`. [Cloud Run private networking](https://docs.cloud.google.com/run/docs/securing/private-networking)
+
+CrowdSec uses distinct paths grouped by source and destination for a similar signal. Broken asset bundles, link checkers and shared egress can also trigger it. OIDome counts source addresses once per export and retains no per-client history between runs. [CrowdSec probing scenario](https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/http-probing.yaml) · [VictoriaLogs on high-cardinality fields](https://docs.victoriametrics.com/victorialogs/keyconcepts/)
+
+Two follow-ups need separate evidence. First, replay adjacent export windows against a single-window reference, including late arrivals and export limits. Second, build a fixture for an app that explicitly emits structured authentication outcomes. A missing event field should give unknown coverage. Request logs and container logs have different producers. [Cloud Run logging](https://docs.cloud.google.com/run/docs/logging)
+
+### Configuration and dependencies
 
 These are proposed offline cases for the areas above. Each should run through the installed CLI against made-up data.
 
