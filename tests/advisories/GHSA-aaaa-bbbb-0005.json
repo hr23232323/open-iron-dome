@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-aaaa-bbbb-0005",
+  "modified": "2099-01-15T00:00:00Z",
+  "published": "2099-01-10T00:00:00Z",
+  "aliases": [],
+  "summary": "Withdrawn: reported against the wrong package",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "tinyorm"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "0"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "withdrawn": "2099-01-12T00:00:00Z",
+  "database_specific": {
+    "severity": "HIGH"
+  }
+}

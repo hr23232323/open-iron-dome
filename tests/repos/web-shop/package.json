@@ -1,0 +1,14 @@
+{
+  "name": "web-shop",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "demo-http": "^2.1.0",
+    "left-padder": "^1.2.0",
+    "padder-alias": "npm:left-padder@^1.0.0"
+  },
+  "devDependencies": {
+    "test-runner-x": "^5.0.0"
+  }
+}

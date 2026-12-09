@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-aaaa-bbbb-0001",
+  "modified": "2099-01-15T00:00:00Z",
+  "published": "2099-01-10T00:00:00Z",
+  "aliases": [
+    "CVE-2099-0001"
+  ],
+  "summary": "left-padder pads forever on crafted input",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "left-padder"
+      },
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1.1.1"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "database_specific": {
+    "severity": "HIGH"
+  }
+}

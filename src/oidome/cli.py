@@ -8,7 +8,7 @@ import textwrap
 from itertools import zip_longest
 from pathlib import Path
 
-from oidome import __version__, cloud_run, iam, scanner
+from oidome import __version__, advisories, cloud_run, iam, scanner
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
@@ -46,6 +46,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--all-projects",
         action="store_true",
         help="Check active projects visible to the signed-in gcloud account.",
+    )
+    scope.add_argument(
+        "--repo",
+        type=Path,
+        metavar="PATH",
+        help="Check the locked dependency versions of a local repository.",
+    )
+    scan.add_argument(
+        "--advisories",
+        type=Path,
+        metavar="PATH",
+        help="With --repo: a folder or zip of advisory records in the OSV format.",
     )
     scan.add_argument(
         "--service",
@@ -239,6 +251,7 @@ def _print_table(headers, rows, details, color):
                 sum(widths) + separators,
                 initial_indent="  ",
                 subsequent_indent="  ",
+                break_on_hyphens=False,
             )
             print("\n".join(_tint(line, "2", color) for line in lines))
 
@@ -325,6 +338,68 @@ def _print_report(report, hint=True, access=True):
     if hint and any(not finding["intentional"] for finding in findings):
         print(REVIEW_HINT)
 
+    _print_diagnostics(report)
+
+
+def _print_packages(findings, color, malicious):
+    rows, details = [], []
+    for finding in findings:
+        evidence = finding["evidence"]
+        row = [evidence["package"], evidence["version"], evidence["advisory"]]
+        if not malicious:
+            row += [finding["severity"], ", ".join(evidence["fixed_in"]) or "none"]
+        rows.append((*row, _review(finding)))
+        asked = {True: "asked for directly", False: "pulled in by another package"}
+        notes = [
+            evidence["summary"],
+            evidence["lockfile"],
+            asked.get(evidence["direct"]),
+            "development only" if evidence["dev"] else None,
+        ]
+        details.append(" · ".join(note for note in notes if note))
+    headers = ["Package", "Version", "Advisory"]
+    if not malicious:
+        headers += ["Severity", "Fixed in"]
+    _print_table((*headers, "Review"), rows, details, color)
+
+
+def _print_repo(report):
+    coverage = report["coverage"]
+    styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+    color = styled and not os.environ.get("NO_COLOR")
+    print(_tint("Dependencies", "1;36", color), "·", report["repo"])
+    lockfiles = len(coverage["lockfiles"])
+    count = (
+        f"{lockfiles} {'lockfile' if lockfiles == 1 else 'lockfiles'}, "
+        f"{coverage['packages']} package versions"
+    )
+    if newest := coverage["advisories"]["newest"]:
+        count += f", advisories as of {newest[:10]}"
+    status = coverage["status"]
+    label = _tint(f"Coverage {status}", "32" if status == "complete" else "33", color)
+    print(f"{label} ({count})")
+    findings = report["findings"]
+    malicious = [item for item in findings if item["rule"] == advisories.MALICIOUS_RULE]
+    vulnerable = [
+        item for item in findings if item["rule"] == advisories.VULNERABLE_RULE
+    ]
+    if malicious:
+        print(f"\nKnown-malicious package versions: {len(malicious)}")
+        print("Remove these now and rotate every secret they could have read.\n")
+        _print_packages(malicious, color, True)
+    if vulnerable:
+        print(f"\nVersions with a published vulnerability: {len(vulnerable)}\n")
+        _print_packages(vulnerable, color, False)
+    if not findings and not lockfiles:
+        print("No supported lockfile was found, so nothing was checked.")
+    elif not findings and coverage["advisories"]["records"]:
+        print("No locked version matches a published advisory.")
+    if report["findings_omitted"]:
+        print(f"Additional findings: {report['findings_omitted']}")
+    if findings:
+        print("\n" + _totals(findings))
+    if any(not finding["intentional"] for finding in findings):
+        print(REVIEW_HINT)
     _print_diagnostics(report)
 
 
@@ -423,6 +498,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
     if args.service and not args.project:
         parser.error("--service requires --project.")
+    if bool(args.repo) != bool(args.advisories):
+        parser.error("--repo and --advisories PATH go together.")
+    if args.repo and not args.repo.is_dir():
+        parser.error("--repo expects a folder.")
+    if args.advisories and not args.advisories.exists():
+        parser.error("The --advisories path does not exist.")
     for selector in args.service:
         parts = selector.split("/")
         if len(parts) > 2 or not all(
@@ -456,7 +537,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         progress = show_progress if interactive else None
-        if args.all_projects:
+        if args.repo:
+            report = scanner.scan_repo(
+                args.repo,
+                args.advisories,
+                intent_lines=intent_lines,
+                intent_reasons=intent_reasons,
+            )
+        elif args.all_projects:
             report = scanner.scan_all(
                 progress=progress,
                 intent_lines=intent_lines,
@@ -477,6 +565,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report))
     elif args.all_projects:
         _print_all(report)
+    elif args.repo:
+        _print_repo(report)
     else:
         _print_report(report)
     if args.json_file:

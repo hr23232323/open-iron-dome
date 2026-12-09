@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.6.0",
+  "id": "PYSEC-2099-0001",
+  "modified": "2099-01-15T00:00:00Z",
+  "published": "2099-01-10T00:00:00Z",
+  "aliases": [
+    "GHSA-aaaa-bbbb-0003"
+  ],
+  "summary": "demo-web trusts the Host header",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "Demo_Web"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "4.0.2"
+            }
+          ]
+        }
+      ],
+      "versions": [
+        "4.0.0",
+        "4.0.1"
+      ]
+    }
+  ]
+}

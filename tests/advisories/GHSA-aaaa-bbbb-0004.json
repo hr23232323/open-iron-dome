@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-aaaa-bbbb-0004",
+  "modified": "2099-01-15T00:00:00Z",
+  "published": "2099-01-10T00:00:00Z",
+  "aliases": [],
+  "summary": "urlkit accepts a newline in a redirect target",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "PyPI",
+        "name": "urlkit"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "1.5"
+            },
+            {
+              "last_affected": "2.0.0rc1"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "database_specific": {
+    "severity": "LOW"
+  }
+}

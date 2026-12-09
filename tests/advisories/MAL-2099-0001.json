@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.6.0",
+  "id": "MAL-2099-0001",
+  "modified": "2099-01-15T00:00:00Z",
+  "published": "2099-01-10T00:00:00Z",
+  "aliases": [],
+  "summary": "Malicious code in test-runner-x (npm)",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "test-runner-x"
+      },
+      "versions": [
+        "5.4.1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-aaaa-bbbb-0002",
+  "modified": "2099-01-15T00:00:00Z",
+  "published": "2099-01-10T00:00:00Z",
+  "aliases": [],
+  "summary": "Pre-release builds of @acme/tokens leak the signing salt",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "npm",
+        "name": "@acme/tokens"
+      },
+      "ranges": [
+        {
+          "type": "SEMVER",
+          "events": [
+            {
+              "introduced": "3.0.0-beta.1"
+            },
+            {
+              "fixed": "3.0.0"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "database_specific": {
+    "severity": "MODERATE"
+  }
+}

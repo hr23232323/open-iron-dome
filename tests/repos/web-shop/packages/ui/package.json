@@ -1,0 +1,7 @@
+{
+  "name": "@web-shop/ui",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/tokens": "^3.0.0-beta.1"
+  }
+}

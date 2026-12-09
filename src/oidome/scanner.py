@@ -1,11 +1,12 @@
 """Run every check for a project, or for all projects, and review decisions."""
 
 import re
+import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from oidome import cloud_run, iam
+from oidome import advisories, cloud_run, deps, iam
 from oidome.gcloud import ReadError
 from oidome.gcloud import read as _read
 
@@ -15,6 +16,10 @@ REASON_LIMIT = 200
 # 27 real projects one by one took two minutes, longer than many agent timeouts.
 # gcloud.py caps the total number of gcloud processes.
 PROJECT_WORKERS = 8
+SEVERITIES = ("high", "medium", "low", "info")
+# Decisions about a repository's findings. A cloud scan leaves them alone.
+REPO_PREFIX = "repo."
+REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
 @dataclass
@@ -43,14 +48,7 @@ class Scan:
         }
 
     def report(self):
-        findings = sorted(
-            self.findings,
-            key=lambda item: (
-                item["intentional"],
-                item["severity"] != "high",
-                item["id"],
-            ),
-        )
+        findings = _sorted(self.findings)
         return {
             "schema_version": 2,
             "project": self.project,
@@ -115,13 +113,25 @@ def _collect(project, progress, services_requested=()):
     return result
 
 
-def _review(result, intentional_ids, reasons=None):
-    for finding in result.findings:
+def _sorted(findings):
+    """Put what still needs a decision first, and the most severe of those first."""
+    return sorted(
+        findings,
+        key=lambda item: (
+            item["intentional"],
+            SEVERITIES.index(item["severity"]),
+            item["id"],
+        ),
+    )
+
+
+def _review(findings, intentional_ids, reasons=None):
+    for finding in findings:
         finding["intentional"] = finding["id"] in intentional_ids
         # The owner's recorded reason, so a later review can see why.
         reason = (reasons or {}).get(finding["id"]) if finding["intentional"] else None
         finding["intent_reason"] = reason[:REASON_LIMIT] if reason else None
-    return {finding["id"] for finding in result.findings if finding["intentional"]}
+    return {finding["id"] for finding in findings if finding["intentional"]}
 
 
 def _add_unmatched(report, lines, matched):
@@ -148,6 +158,8 @@ def scan(
     lines = {}
     for line, key in (intent_lines or {}).items():
         # Keep malformed entries visible, but ignore decisions outside this scope.
+        if key.startswith(REPO_PREFIX):
+            continue
         owner = re.match(r"[a-z0-9.-]+:projects/([^/]+)/", key)
         if owner and owner.group(1) != project:
             continue
@@ -158,7 +170,9 @@ def scan(
             ):
                 continue
         lines[line] = key
-    matched = _review(result, intentional_ids.union(lines.values()), intent_reasons)
+    matched = _review(
+        result.findings, intentional_ids.union(lines.values()), intent_reasons
+    )
     report = result.report()
     if services:
         report["services_requested"] = sorted(set(services))
@@ -195,7 +209,11 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
 
     reports = []
     matched = set()
-    lines = intent_lines or {}
+    lines = {
+        line: key
+        for line, key in (intent_lines or {}).items()
+        if not key.startswith(REPO_PREFIX)
+    }
     expected = frozenset(lines.values())
     ordered = sorted(projects)
     with ThreadPoolExecutor(max_workers=PROJECT_WORKERS) as pool:
@@ -203,7 +221,7 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
         for index, result in enumerate(results, 1):
             if progress:
                 progress(f"Checked {index}/{len(ordered)} projects…")
-            matched.update(_review(result, expected, intent_reasons))
+            matched.update(_review(result.findings, expected, intent_reasons))
             reports.append(result.report())
             if not result.errors:
                 discovery.checked += 1
@@ -216,6 +234,61 @@ def scan_all(*, progress=None, intent_lines=None, intent_reasons=None):
         "checks": [*cloud_run.RULES, iam.KEY_RULE, iam.ACCESS_RULE],
         "coverage": coverage,
         "projects": reports,
+    }
+    _add_unmatched(report, lines, matched)
+    return report
+
+
+def scan_repo(root, advisory_data, *, intent_lines=None, intent_reasons=None):
+    """Match a repository's locked dependency versions against advisory records."""
+    packages, lockfiles, errors = deps.collect(root)
+    wanted = {(package["ecosystem"], package["name"]) for package in packages}
+    records, total, newest = [], None, None
+    try:
+        records, total, unreadable, newest = advisories.load(advisory_data, wanted)
+        if total == 0:
+            errors.append(
+                {"resource": "advisory data", "reason": "It holds no records."}
+            )
+        if unreadable:
+            errors.append(
+                {
+                    "resource": "advisory data",
+                    "reason": f"{unreadable} records could not be parsed.",
+                }
+            )
+    except (OSError, zipfile.BadZipFile):
+        errors.append({"resource": "advisory data", "reason": "It could not be read."})
+    findings, unknown = advisories.match(packages, records)
+    for advisory in unknown:
+        errors.append(
+            {
+                "resource": advisory,
+                "reason": "This advisory's version range could not be evaluated.",
+            }
+        )
+    lines = {
+        line: key
+        for line, key in (intent_lines or {}).items()
+        if key.startswith(REPO_PREFIX)
+    }
+    matched = _review(findings, frozenset(lines.values()), intent_reasons)
+    findings = _sorted(findings)
+    name = root.resolve().name
+    report = {
+        "schema_version": 2,
+        "repo": name if REPO_NAME.fullmatch(name) else "repository",
+        "checks": list(advisories.RULES),
+        "coverage": {
+            "status": "incomplete" if errors else "complete",
+            "lockfiles": lockfiles,
+            "packages": len(packages),
+            "advisories": {"records": total, "newest": newest},
+            "errors": errors[:REPORT_LIMIT],
+            "errors_omitted": max(0, len(errors) - REPORT_LIMIT),
+        },
+        "findings": findings[:REPORT_LIMIT],
+        "findings_omitted": max(0, len(findings) - REPORT_LIMIT),
     }
     _add_unmatched(report, lines, matched)
     return report
