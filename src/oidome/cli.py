@@ -8,7 +8,7 @@ import textwrap
 from itertools import zip_longest
 from pathlib import Path
 
-from oidome import __version__, advisories, cloud_run, diff, iam, scanner
+from oidome import __version__, advisories, cloud_run, diff, iam, review, scanner
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 REVIEW_HINT = (
@@ -23,6 +23,37 @@ def _totals(findings):
     return (
         f"{len(findings)} {noun}: {open_count} need review, "
         f"{len(findings) - open_count} intentional"
+    )
+
+
+def _add_repo_options(parser, scope):
+    scope.add_argument(
+        "--repo",
+        type=Path,
+        metavar="PATH",
+        help="Check the locked dependency versions of a local repository.",
+    )
+    parser.add_argument(
+        "--advisories",
+        type=Path,
+        metavar="PATH",
+        help="With --repo: a folder or zip of advisory records in the OSV format.",
+    )
+    parser.add_argument(
+        "--max-advisory-age",
+        type=int,
+        default=scanner.ADVISORY_AGE_LIMIT,
+        metavar="DAYS",
+        help="With --repo: coverage is incomplete when the newest advisory record "
+        "is older than this. Default: %(default)s.",
+    )
+
+
+def _add_intent_option(parser):
+    parser.add_argument(
+        "--intent-file",
+        type=Path,
+        help="Local finding IDs with optional # reasons (default: .oidome/intent.txt).",
     )
 
 
@@ -47,26 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Check active projects visible to the signed-in gcloud account.",
     )
-    scope.add_argument(
-        "--repo",
-        type=Path,
-        metavar="PATH",
-        help="Check the locked dependency versions of a local repository.",
-    )
-    scan.add_argument(
-        "--advisories",
-        type=Path,
-        metavar="PATH",
-        help="With --repo: a folder or zip of advisory records in the OSV format.",
-    )
-    scan.add_argument(
-        "--max-advisory-age",
-        type=int,
-        default=scanner.ADVISORY_AGE_LIMIT,
-        metavar="DAYS",
-        help="With --repo: coverage is incomplete when the newest advisory record "
-        "is older than this. Default: %(default)s.",
-    )
+    _add_repo_options(scan, scope)
     scan.add_argument(
         "--service",
         action="append",
@@ -74,11 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="[REGION/]NAME",
         help="Select a service in --project. Repeat for a multi-service app.",
     )
-    scan.add_argument(
-        "--intent-file",
-        type=Path,
-        help="Local finding IDs with optional # reasons (default: .oidome/intent.txt).",
-    )
+    _add_intent_option(scan)
     scan.add_argument(
         "--json", action="store_true", help="Print the scan report as JSON."
     )
@@ -101,6 +109,15 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument(
         "--json", action="store_true", help="Print the comparison as JSON."
     )
+
+    repeat = commands.add_parser(
+        "review", help="Review one repository against its last complete scan."
+    )
+    _add_repo_options(repeat, repeat.add_mutually_exclusive_group(required=True))
+    _add_intent_option(repeat)
+    repeat.add_argument("--state-dir", type=Path, required=True, metavar="PATH")
+    repeat.add_argument("--json", action="store_true", help="Print the review as JSON.")
+    repeat.set_defaults(project=None, service=[])
 
     return parser
 
@@ -411,7 +428,7 @@ def _print_packages(findings, color, malicious):
     _print_table((*headers, "Review"), rows, details, color)
 
 
-def _print_repo(report):
+def _print_repo(report, hint=REVIEW_HINT):
     coverage = report["coverage"]
     styled = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
     color = styled and not os.environ.get("NO_COLOR")
@@ -448,7 +465,7 @@ def _print_repo(report):
     if findings:
         print("\n" + _totals(findings))
     if any(not finding["intentional"] for finding in findings):
-        print(REVIEW_HINT)
+        print(hint)
     _print_diagnostics(report)
 
 
@@ -682,6 +699,42 @@ def _run_diff(args):
     return 0 if result["conclusive"] else 1
 
 
+def _run_review(args, intent_lines, intent_reasons):
+    try:
+        result = review.run(
+            args.repo,
+            args.advisories,
+            args.state_dir,
+            max_advisory_age=args.max_advisory_age,
+            intent_lines=intent_lines,
+            intent_reasons=intent_reasons,
+        )
+    except (review.StateError, diff.InvalidReport) as exc:
+        print(f"oidome review: {exc}", file=sys.stderr)
+        return 2
+    status = result["status"]
+    if args.json:
+        print(json.dumps(result))
+    elif status != "unchanged":
+        comparison = result["diff"]
+        if status == "baseline":
+            print("Baseline saved.")
+        elif status == "incomplete":
+            print("Review incomplete. No baseline update.")
+        if comparison is not None:
+            _print_diff(comparison)
+        if status == "baseline" or (status == "incomplete" and comparison is None):
+            _print_repo(
+                result["report"], hint=REVIEW_HINT.replace(" or --json-file", "")
+            )
+        elif status == "incomplete":
+            report = result["report"]
+            if report["findings_omitted"]:
+                print(f"Additional findings omitted: {report['findings_omitted']}")
+            _print_diagnostics(report)
+    return 1 if status == "incomplete" else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -723,6 +776,9 @@ def main(argv: list[str] | None = None) -> int:
             intent_lines[number] = finding_id
             if reason.strip():
                 intent_reasons[finding_id] = reason.strip()
+
+    if args.command == "review":
+        return _run_review(args, intent_lines, intent_reasons)
 
     def show_progress(message):
         print(f"\r\033[2K{message}", end="", file=sys.stderr, flush=True)

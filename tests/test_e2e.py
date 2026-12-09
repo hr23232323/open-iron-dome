@@ -6,14 +6,19 @@ one in-process. These tests cover the whole path: arguments, processes, exit
 codes and what a change in the cloud does to the report.
 """
 
+import fcntl
 import json
 import re
 import stat
+import subprocess
+import sys
+import zipfile
 
 import pytest
 from fake_cloud import FakeCloud
+from test_repo import ADVISORIES, copy_repo, edit_lock
 
-from oidome import gcloud
+from oidome import gcloud, scanner
 
 SCAN_SHOP = ("--project", "demo-shop", "--json")
 ADA = "user:ada@example.test"
@@ -447,3 +452,185 @@ def test_the_fake_hides_google_managed_keys_only_when_asked_for_user_keys(tmp_pa
         "USER_MANAGED",
     ]
     assert [key["keyType"] for key in json.loads(mine.stdout)] == ["USER_MANAGED"]
+
+
+def repo_review(repo, state, *options, advisories=ADVISORIES):
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "oidome",
+            "review",
+            "--repo",
+            str(repo),
+            "--advisories",
+            str(advisories.resolve()),
+            "--state-dir",
+            str(state),
+            *options,
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("options", [("--json",), ()])
+def test_repo_review_baseline_then_repeat(tmp_path, options):
+    repo = copy_repo("web-shop", tmp_path)
+    state = tmp_path / "state"
+    intent = tmp_path / "intent.txt"
+    intent.touch()
+    args = ("--intent-file", str(intent), *options)
+
+    first = repo_review(repo, state, *args)
+    assert first.returncode == 0, first.stderr
+    (path,) = state.glob("*.json")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    baseline = json.loads(path.read_text())
+    retained = next(item for item in baseline["findings"] if "/@acme/" in item["id"])
+    original = {item["id"] for item in baseline["findings"]}
+    assert original
+    if options:
+        assert json.loads(first.stdout) == {
+            "status": "baseline",
+            "diff": None,
+            "report": baseline,
+        }
+        assert baseline["coverage"]["status"] == "complete"
+    else:
+        assert "Baseline saved." in first.stdout
+        assert "Coverage complete" in first.stdout
+        assert "left-padder" in first.stdout
+
+    second = repo_review(repo, state, *args)
+    assert second.returncode == 0, second.stderr
+    if options:
+        result = json.loads(second.stdout)
+        assert result["status"] == "unchanged"
+        assert result["diff"]["kind"] == "diff"
+        assert result["diff"]["unchanged"] == len(original)
+    else:
+        assert second.stdout == second.stderr == ""
+
+    def upgrade(packages):
+        packages["node_modules/demo-http/node_modules/left-padder"]["version"] = "1.0.5"
+
+    edit_lock(repo, upgrade)
+    intent.write_text(f"{retained['id']} # temporary acceptance\n")
+    third = repo_review(repo, state, *args)
+    assert third.returncode == 0, third.stderr
+    if options:
+        result = json.loads(third.stdout)
+        assert result["status"] == "changed"
+        comparison = result["diff"]
+        assert len(comparison["new_findings"]) == 1
+        assert "left-padder@1.0.5" in comparison["new_findings"][0]["id"]
+        assert len(comparison["resolved_findings"]) == 1
+        assert "left-padder@1.0.4" in comparison["resolved_findings"][0]["id"]
+        (change,) = comparison["changed"]
+        assert change["id"] == retained["id"]
+        assert change["changes"] == {"intentional": {"old": False, "new": True}}
+        first_report = tmp_path / "first.json"
+        first_report.write_text(json.dumps(baseline))
+        manual = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "oidome",
+                "diff",
+                "--json",
+                str(first_report),
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert manual.returncode == 0, manual.stderr
+        assert manual.stdout == json.dumps(comparison) + "\n"
+    else:
+        assert "1 new, 1 resolved, 0 not verified, 1 changed" in third.stdout
+        assert "now intentional" in third.stdout
+
+
+def test_repo_review_preserves_baseline_and_separates_paths(tmp_path):
+    repo = copy_repo("web-shop", tmp_path / "first")
+    other = copy_repo("web-shop", tmp_path / "second")
+    state = tmp_path / "state"
+    unsupported = repo / "pnpm-lock.yaml"
+    unsupported.touch()
+
+    partial = repo_review(repo, state, "--json")
+    assert partial.returncode == 1, partial.stderr
+    result = json.loads(partial.stdout)
+    assert result["status"] == "incomplete"
+    assert result["diff"] is None
+    assert result["report"]["coverage"]["errors"]
+    assert not list(state.glob("*.json"))
+
+    unsupported.unlink()
+    first = repo_review(repo, state, "--json")
+    assert first.returncode == 0, first.stderr
+    (path,) = state.glob("*.json")
+    saved = path.read_bytes()
+    duplicate = repo_review(other, state, "--json")
+    assert duplicate.returncode == 0, duplicate.stderr
+    assert json.loads(duplicate.stdout)["status"] == "baseline"
+    assert len(list(state.glob("*.json"))) == 2
+
+    (repo / "package-lock.json").unlink()
+    partial = repo_review(repo, state, "--json")
+    assert partial.returncode == 1, partial.stderr
+    result = json.loads(partial.stdout)
+    assert result["status"] == "incomplete"
+    assert result["diff"]["not_verified"]
+    assert result["diff"]["resolved_findings"] == []
+    assert path.read_bytes() == saved
+
+
+def test_repo_review_state_errors(tmp_path):
+    repo = copy_repo("web-shop", tmp_path)
+    state = tmp_path / "state"
+    invalid = repo_review(repo, state, "--max-advisory-age", "-1", "--json")
+    assert invalid.returncode == 2
+    assert not state.exists()
+    first = repo_review(repo, state, "--json")
+    assert first.returncode == 0, first.stderr
+    (path,) = state.glob("*.json")
+    with path.with_suffix(".lock").open() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        conflict = repo_review(repo, state, "--json")
+        assert conflict.returncode == 2
+        assert "Retry later" in conflict.stderr
+    path.write_text("broken")
+    corrupt = repo_review(repo, state, "--json")
+    assert corrupt.returncode == 2
+    assert "baseline" in corrupt.stderr
+    assert path.read_text() == "broken"
+
+
+def test_repo_review_does_not_save_truncated_observation(tmp_path):
+    repo = copy_repo("web-shop", tmp_path)
+    state = tmp_path / "state"
+    first = repo_review(repo, state, "--json")
+    assert first.returncode == 0, first.stderr
+    (path,) = state.glob("*.json")
+    saved = path.read_bytes()
+
+    template = json.loads((ADVISORIES / "GHSA-aaaa-bbbb-0001.json").read_text())
+    template.pop("aliases")
+    advisory_data = tmp_path / "many-advisories.zip"
+    with zipfile.ZipFile(advisory_data, "w") as archive:
+        for number in range(scanner.REPO_REPORT_LIMIT + 1):
+            record = {**template, "id": f"DEMO-{number}"}
+            archive.writestr(f"DEMO-{number}.json", json.dumps(record))
+    truncated = repo_review(repo, state, "--json", advisories=advisory_data)
+    assert truncated.returncode == 1, truncated.stderr
+    result = json.loads(truncated.stdout)
+    assert result["status"] == "incomplete"
+    assert result["report"]["coverage"]["status"] == "complete"
+    assert result["report"]["findings_omitted"] > 0
+    assert result["diff"]["resolved_findings"] == []
+    assert path.read_bytes() == saved

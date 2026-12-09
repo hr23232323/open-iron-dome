@@ -25,10 +25,13 @@ Two more commands work on things you already have on disk:
 ```sh
 oidome scan --repo . --advisories PATH_TO_ADVISORY_DATA
 oidome diff LAST_WEEK.json TODAY.json
+oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/state/oidome
 ```
 
 - **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill has a script that downloads and refreshes it.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify.
+
+Use **`review`** to save a private repository baseline and see changes on later runs. It keeps the last complete, untruncated scan. The [dependency skill](skills/oidome-deps/SKILL.md#7-on-a-schedule) shows how to run it on an owner-chosen schedule.
 
 For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
 
@@ -76,7 +79,8 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Dependencies: urgency signals, such as known exploitation | ○ | | | |
 | **Over time** | | | | |
 | Changes: what is new or gone between two scans | | | ✅ | |
-| Scheduled review that reports only what changed | | ○ | | |
+| Repeat repository review against a private local baseline | | | ✅ | |
+| Repeat cloud review | | ○ | | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
 | Agent skill for reviewing dependencies | | | ✅ | |

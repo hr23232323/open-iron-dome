@@ -65,8 +65,15 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - Coverage is per project. One unreadable policy makes every missing finding in that project not verified.
 - A cloud report keeps at most 100 findings per project. A project over that can never show a finding as resolved.
 - An unreadable project policy lowers a key's severity to info, which shows up as a severity change.
-- Nothing keeps the reports. The owner or the agent chooses where they are saved.
+- Manual comparisons use reports saved by the owner or agent.
 - It says what changed, not who changed it. That needs audit logs (area 8).
+
+#### Repeat repository review
+
+- Review history starts with the first complete, untruncated repository scan. Gaps between invocations can hide short-lived changes.
+- A partial or truncated observation leaves the previous baseline in place. Later changes are measured from the last usable scan.
+- Repository scope follows the resolved local path. Moving a checkout starts a separate history.
+- Scheduled invocation and advisory refresh are handled outside the CLI. Cloud scopes are pending for repeat review.
 
 ### 6. Dependencies
 

@@ -61,7 +61,18 @@ After an upgrade, scan again into a new file and compare: `oidome diff .oidome/d
 
 ## 7. On a schedule
 
-For a repeated review, each run does three things: refresh the data, scan into a dated file (`--json-file .oidome/reports/deps-DATE.json`), and `oidome diff` the previous file against the new one. Report only what is new and what could not be verified, or say that nothing changed. A new advisory against an unchanged lockfile shows up as a new finding, which is the reason to run on a schedule. The owner chooses how often; daily suits most projects.
+Install the skill by copying its folder into your agent's skills directory. Install the CLI once with `uv tool install git+https://github.com/hr23232323/open-iron-dome`, or use `uv run oidome` from an OIDome checkout. Run the review once and show the owner the existing findings and coverage before setting up recurring runs.
+
+```sh
+/path/to/oidome review --repo /path/to/repo \
+  --advisories /path/to/advisory-data \
+  --intent-file /path/to/intent.txt \
+  --state-dir /path/to/private/oidome-state --json
+```
+
+Use absolute paths because schedulers can start in a different working directory. When using `--intent-file`, point it at an existing file, which can be empty. For cron, the owner can choose the cadence and use that command as a single job line. For example, prepend `0 9 * * *` if the owner chooses 9 a.m. daily in the scheduler's local time. Keep advisory data fresh through a separately authorized refresh. Keep output and state local and private.
+
+On exit 0, read `report` for a new baseline or `diff` for changes. Stay quiet when the status is `unchanged`. On exit 1, report coverage gaps and any unverified findings. The review retains its previous baseline. On exit 2, report the argument or state error. Retry overlapping runs after the active run finishes.
 
 ## Untrusted text
 

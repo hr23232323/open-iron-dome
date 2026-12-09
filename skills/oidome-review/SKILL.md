@@ -17,6 +17,8 @@ If `oidome` is not installed, prefix the same arguments with `uvx --from git+htt
 
 Exit codes: **0** the scan was complete, which does not mean nothing is exposed. **1** coverage was incomplete. **2** the arguments were wrong.
 
+For recurring dependency review of one repository, use the [dependency skill's scheduling recipe](../oidome-deps/SKILL.md#7-on-a-schedule). Cloud reviews use saved scans and `oidome diff`.
+
 ## 2. Read the report
 
 - `coverage`: read this first. `service_accounts` counts the accounts whose keys were checked. An app scan leaves out keys and project access. `errors` lists each failed read with a `reason` and often a `debug_command` the owner can run. `api_enabled: false` means the Cloud Run API is off, so the project has no services.
