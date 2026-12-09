@@ -10,10 +10,12 @@ OIDome grows one area at a time, in the order below. An area is done when it has
 | 2 | Cloud Run runtime identity | Alpha | What could a public service do to the project if it were taken over? |
 | 3 | Service account keys | Alpha | Which accounts have long-lived keys someone could have copied? |
 | 4 | Project access | Alpha | Which accounts and people hold broad roles on the project? |
-| 5 | Storage bucket exposure | Next | Which buckets can anyone read or list? |
-| 6 | Recent changes | Backlog | Which keys, grants and public settings changed, and who changed them? |
+| 5 | Changes between scans | Alpha | What is new or gone since the last scan? |
+| 6 | Dependencies | Alpha | Which locked package versions have a published vulnerability or are known malware? |
+| 7 | Storage bucket exposure | Backlog | Which buckets can anyone read or list? |
+| 8 | Who made a change | Backlog | Who added that key, grant or public setting? |
 
-Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and access need the rest. The stages match the roadmap in the [README](../README.md).
+Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and access need the rest. Areas 5 and 6 came before more cloud resources on purpose: depth before breadth. [next-wave.md](next-wave.md) says why. The stages match the roadmap in the [README](../README.md).
 
 ## Known gaps
 
@@ -55,6 +57,37 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - Group members are not expanded.
 - An owner of many projects confirms each project separately. On a real account that is 27 lines for one person.
 - Not checked in an app scan (`--service`).
+
+### 5. Changes between scans
+
+`oidome diff OLD NEW` compares two saved reports from any scope. A finding missing from the newer report counts as resolved only when that scan was complete, ran the same check and was not shortened. Otherwise it is listed as not verified.
+
+- Coverage is per project. One unreadable policy makes every missing finding in that project not verified.
+- A cloud report keeps at most 100 findings per project. A project over that can never show a finding as resolved.
+- An unreadable project policy lowers a key's severity to info, which shows up as a severity change.
+- Nothing keeps the reports. The owner or the agent chooses where they are saved.
+- It says what changed, not who changed it. That needs audit logs (area 8).
+
+### 6. Dependencies
+
+`oidome scan --repo PATH --advisories PATH` reads `package-lock.json` (versions 2 and 3), `uv.lock`, `poetry.lock` and pinned `requirements*.txt`, and matches each version against advisory records in the OSV format. Run on 14 real repositories with the public npm and PyPI data: 1,300 findings, no known-malicious package, and 4.6 seconds to read the 234,000 npm records.
+
+- **Advisory data is supplied by hand.** OIDome does not download it. See the open decision in [next-wave.md](next-wave.md).
+- `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Pipfile.lock` and lockfiles of other languages are named as unread, not parsed.
+- Only npm and PyPI packages are matched.
+- A `requirements.txt` lists only what was written in it, not what those packages pull in.
+- Severity comes from the advisory database's own label. Advisories without one are medium. CVSS scores are not read.
+- A package from a private registry is matched by name, so it can match a public package of the same name.
+- Nothing says whether the vulnerable part of a package is actually used.
+- Python packages are not marked development-only.
+- GitHub Actions, container images and install scripts are not checked.
+- Lockfiles in hidden folders are skipped.
+- No signal yet for how urgent an advisory is, such as known exploitation.
+
+### Tests
+
+- The fake gcloud prints whole objects and does not apply `--format`, so a wrong projection would pass.
+- Its permission and API-off errors are shaped to match what the scanner recognises. They are not captured from a real gcloud.
 
 ### Agent use
 

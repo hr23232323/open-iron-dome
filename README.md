@@ -20,6 +20,16 @@ oidome scan --all-projects
 
 Add `--json` for the full report, or `--json-file PATH` to save it beside the text.
 
+Two more commands work on things you already have on disk:
+
+```sh
+oidome scan --repo . --advisories PATH_TO_ADVISORY_DATA
+oidome diff LAST_WEEK.json TODAY.json
+```
+
+- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of records in the [OSV format](https://osv.dev), which you download yourself for now.
+- **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify.
+
 For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
 
 Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
@@ -56,13 +66,21 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Runtime identity: what a public Cloud Run service's account can do | | | ✅ | |
 | Access: user-managed service account keys | | | ✅ | |
 | Access: accounts and people with broad project roles | | | ✅ | |
-| Exposure: public Storage buckets | | ○ | | |
-| Changes: recent keys, role grants and public access | ○ | | | |
+| Exposure: public Storage buckets | ○ | | | |
+| Changes: who added a key, grant or public setting | ○ | | | |
+| **Your code** | | | | |
+| Dependencies: locked versions with a published vulnerability or known malware (npm, Python) | | | ✅ | |
+| Dependencies: fetch advisory data for you | | ○ | | |
+| Dependencies: pnpm, Yarn and other lockfiles | ○ | | | |
+| Dependencies: urgency signals, such as known exploitation | ○ | | | |
+| **Over time** | | | | |
+| Changes: what is new or gone between two scans | | | ✅ | |
+| Scheduled review that reports only what changed | | ○ | | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
+| Agent skill for reviewing dependencies | | | ✅ | |
 | One-command install | ○ | | | |
 | **Later** | | | | |
-| Scheduled monitoring across projects | ○ | | | |
 | Trace changes back to GitHub deployments | ○ | | | |
 | AWS | ○ | | | |
 | Other clouds | ○ | | | |
@@ -75,7 +93,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 
 ## Built for agents
 
-Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. You can also copy the `oidome-review` folder into your agent's skills directory.
+Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. For dependencies, give it the [OIDome deps skill](skills/oidome-deps/SKILL.md) and ask, “Are any of this repo's dependencies vulnerable?” You can also copy either folder from `skills/` into your agent's skills directory.
 
 ## Principles
 

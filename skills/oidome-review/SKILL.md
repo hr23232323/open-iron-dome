@@ -66,6 +66,12 @@ For unwanted access, tell the owner which grant or setting to change and what th
 
 Confirm the recorded IDs now show `intentional: true`. Check `intent_review.unmatched_lines` against scope and coverage before editing the file. Summarize intentional findings by count and focus on what still needs a decision.
 
+## 7. Say what changed since last time
+
+For a repeated or scheduled review, keep each report (`--json-file .oidome/reports/DATE.json`) and compare the newest two: `oidome diff OLDER.json NEWER.json`. Lead with what is new. "Resolved" means the newer scan checked and did not find it. "Not verified" means the newer scan could not tell, because it was incomplete or narrower; never report those as fixed. Exit code 1 means the comparison is not conclusive.
+
+A scheduled scan sees only what it checks, and only at the moment it runs. Do not tell the owner that nothing else is wrong.
+
 ## Privacy
 
 Show findings to the owner. Keep scan output, finding IDs, log lines and credentials out of commits, issues and anything shared, unless the owner decides otherwise. `.oidome/` holds decisions and saved reports: if the directory is inside a repository and not ignored, tell the owner.

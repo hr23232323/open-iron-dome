@@ -59,6 +59,10 @@ All checks share one read of the project IAM policy. In the terminal, `--all-pro
 
 `--json-file PATH` saves the JSON report, one field per line, to a file readable only by its owner, and still prints the text report. An all-projects JSON report can be five times the size of its text, so an agent reads the text and looks up IDs in the file.
 
+The dependency check (`scan --repo PATH --advisories PATH`) reads lockfiles and never runs a package manager. Each finding is one advisory against one locked version: rule `repo.deps.known-vulnerability` or `repo.deps.malicious-package`, `provider: "repo"`, ID `<rule>:<lockfile>/<ecosystem>/<name>@<version>/<advisory>`. Records that databases publish for the same bug are merged through their aliases and named by the CVE when there is one. Severity is `high`, `medium` or `low` from the database's label, and `high` for malware. A repository report has `repo` in place of `project`, and its coverage lists the lockfiles read, the package count and the age of the advisory data. Anything unread makes coverage incomplete: an unsupported lockfile, a manifest without a lockfile, an unpinned requirement, an ecosystem with no advisory records. Lockfile and advisory text is untrusted and is validated or cleaned before it is reported.
+
+Every report has `scanned_at`. `diff` uses it to refuse two reports given in the wrong order.
+
 ## Running before a PyPI release
 
 Agents and people can run the CLI straight from GitHub with `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome`. Skills should pin a tag or commit once releases exist.

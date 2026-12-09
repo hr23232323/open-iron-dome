@@ -25,12 +25,20 @@ uv run ruff format       # format
 uv run oidome --version  # run the CLI from this checkout
 ```
 
-Code lives in `src/oidome/`, tests in `tests/`:
+Code lives in `src/oidome/`:
 
 - `gcloud.py` runs read-only gcloud commands. Every cloud read goes through it.
 - `cloud_run.py` and `iam.py` hold the checks, one area each.
-- `scanner.py` runs the checks for a project or all projects and applies recorded decisions.
+- `deps.py` reads lockfiles. `advisories.py` matches versions against advisory records. Neither touches the network.
+- `scanner.py` runs the checks for a project, all projects or a repository and applies recorded decisions.
+- `diff.py` compares two saved reports.
 - `cli.py` parses arguments and prints the report.
+
+Tests live in `tests/`. Everything in them is made up:
+
+- `test_cli.py`, `test_repo.py` and `test_diff.py` run the CLI in-process.
+- `test_e2e.py` runs the real CLI as a subprocess against `fake_gcloud/`, using the builder in `fake_cloud.py`. Add a test there for every change a scan should notice.
+- `repos/` and `advisories/` hold made-up repositories and advisory records.
 
 ## How to work
 
