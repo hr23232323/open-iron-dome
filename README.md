@@ -79,7 +79,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Dependencies: urgency signals, such as known exploitation | ○ | | | |
 | **Over time** | | | | |
 | Changes: what is new or gone between two scans | | | ✅ | |
-| Repeat repository or cloud review against a private local baseline | | | ✅ | |
+| One-shot review with private baselines for a repository, selected services, a project or all visible projects | | | ✅ | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
 | Agent skill for reviewing dependencies | | | ✅ | |

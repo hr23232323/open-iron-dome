@@ -78,9 +78,17 @@ Copy this skill's folder into your agent's skills directory and install the CLI 
   --intent-file /path/to/intent.txt --json
 ```
 
-Use absolute paths. The intent file can be empty. Add `--service NAME` for each service in the agreed scope, or use `--all-projects` if the owner chose all visible projects. For cron, the owner can put the command on one line after their chosen cadence. For example, `0 9 * * *` runs daily at 9 a.m. in the scheduler's local time. Keep output and state private.
+Use absolute paths. The intent file can be empty. Add `--service NAME` for each service in the agreed scope, or replace `--project PROJECT_ID` with `--all-projects` if the owner chose all visible projects. Use the same scope and state directory each time.
 
-On exit 0, read `report` for the baseline or `diff` for changes. Stay quiet when unchanged. On exit 1, name the coverage gaps and any findings whose resolution remains unverified. The previous baseline stays in place. On exit 2, surface the error and retry a lock conflict after the active review finishes. Scheduled reviews see only the selected checks at the time they run.
+For an existing local scheduler, set the command above as a one-shot job under the owner's account with access to the same gcloud CLI and configuration. Use the cadence the owner chose. For example, in a scheduler that accepts cron expressions, `0 9 * * *` runs daily at 9 a.m. in its local time. Capture stdout, stderr and exit status privately for the agent to read. Set up the job only when the owner authorizes it.
+
+- `baseline` (exit 0) — summarize existing findings and coverage from `report`.
+- `unchanged` (exit 0) — stay quiet.
+- `changed` (exit 0) — summarize additions, confirmed resolutions, severity and intent changes, and newly visible projects from `diff`.
+- `incomplete` (exit 1) — report gaps and any unverified resolutions from `report` and `diff`. The previous baseline stays in place.
+- Exit 2 — surface the argument or state error from stderr. Retry a lock conflict after the active review finishes.
+
+Each run observes the selected checks at that time. Service selections leave out project access and keys.
 
 ## Privacy
 

@@ -16,7 +16,17 @@ class StateError(ValueError):
 def _trusted(report):
     reports = [report]
     if report.get("scope") == "all-projects":
-        reports.extend(report["projects"])
+        projects = report["projects"]
+        coverage = report["coverage"]
+        if any(
+            type(coverage.get(key)) is not int or coverage[key] != len(projects)
+            for key in ("listed", "checked")
+        ) or any(
+            _scope(project)[0] != "project" or "services_requested" in project
+            for project in projects
+        ):
+            return False
+        reports.extend(projects)
     return all(
         item["coverage"]["status"] == "complete"
         and item["coverage"].get("errors") == []

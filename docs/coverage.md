@@ -73,8 +73,9 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - Review history starts with the first complete, untruncated scan. Gaps between invocations can hide short-lived changes.
 - An incomplete review shows observed findings and explains gaps. A finding absent from a check with missing coverage or omitted findings cannot be confirmed resolved. An all-projects review also has a gap if a previously visible project disappears from the inventory.
 - Partial or truncated observations leave the previous baseline intact and cannot establish a first baseline. Later reviews compare against the last usable scan.
+- A saved all-projects baseline must agree with its inventory counts and contain only whole-project reports. A damaged inventory leaves history unavailable until the owner restores the state.
 - Repository history follows the resolved local path. Project and service selections have separate histories. All-projects coverage depends on what the signed-in account can see.
-- Scheduled invocation and advisory refresh happen outside the CLI.
+- Scheduled invocation, notifications and advisory refresh happen outside the CLI. The agent skills include recipes with an owner-chosen cadence.
 
 ### 6. Dependencies
 

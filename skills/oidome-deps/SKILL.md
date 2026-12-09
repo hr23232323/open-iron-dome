@@ -72,7 +72,13 @@ Install the skill by copying its folder into your agent's skills directory. Inst
 
 Use absolute paths because schedulers can start in a different working directory. When using `--intent-file`, point it at an existing file, which can be empty. For cron, the owner can choose the cadence and use that command as a single job line. For example, prepend `0 9 * * *` if the owner chooses 9 a.m. daily in the scheduler's local time. Keep advisory data fresh through a separately authorized refresh. Keep output and state local and private.
 
-On exit 0, read `report` for a new baseline or `diff` for changes. Stay quiet when the status is `unchanged`. On exit 1, report coverage gaps and any unverified findings. The review retains its previous baseline. On exit 2, report the argument or state error. Retry overlapping runs after the active run finishes.
+Have the scheduler capture stdout, stderr and exit status privately. Set up the job only when the owner authorizes it.
+
+- `baseline` (exit 0) — summarize existing findings and coverage from `report`.
+- `unchanged` (exit 0) — stay quiet.
+- `changed` (exit 0) — report additions, confirmed resolutions, and severity or intent changes from `diff`.
+- `incomplete` (exit 1) — report gaps and any unverified resolutions from `report` and `diff`. The previous baseline stays in place.
+- Exit 2 — surface the argument or state error from stderr. Retry a lock conflict after the active review finishes.
 
 ## Untrusted text
 

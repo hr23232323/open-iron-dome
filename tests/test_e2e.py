@@ -775,6 +775,120 @@ def test_cloud_review_keeps_project_service_and_inventory_scopes_separate(tmp_pa
     assert inventory_path.read_bytes() == saved[inventory_path]
 
 
+@pytest.mark.parametrize(
+    "scope",
+    [
+        ("--project", "demo-shop"),
+        ("--project", "demo-shop", "--service", "web"),
+        ("--all-projects",),
+    ],
+    ids=["project", "service", "inventory"],
+)
+def test_cloud_review_cycle_with_listing_failure(tmp_path, scope):
+    cloud, shop, _ = small_app(tmp_path)
+    state = tmp_path / "state"
+    intent = tmp_path / "intent.txt"
+    intent.touch()
+    command = [
+        sys.executable,
+        "-m",
+        "oidome",
+        "review",
+        *scope,
+        "--state-dir",
+        str(state),
+        "--intent-file",
+        str(intent),
+    ]
+
+    def run(status, exit_code=0):
+        result = cloud._run([*command, "--json"])
+        assert result.returncode == exit_code, result.stderr
+        payload = json.loads(result.stdout)
+        assert payload["status"] == status
+        return payload
+
+    listing = "projects list" if scope == ("--all-projects",) else "run services list"
+    cloud.fault(listing, "ERROR: synthetic inventory unavailable")
+    assert run("incomplete", 1)["diff"] is None
+    assert not list(state.glob("*.json"))
+    cloud.faults.clear()
+
+    baseline = run("baseline")
+    assert baseline["diff"] is None
+    report = baseline["report"]
+    assert report["coverage"]["status"] == "complete"
+    projects = report.get("projects", [report])
+    assert shop.exposure_id("web") in {item["id"] for item in projects[0]["findings"]}
+    assert run("unchanged")["diff"]["unchanged"] > 0
+    quiet = cloud._run(command)
+    assert quiet.returncode == 0, quiet.stderr
+    assert quiet.stdout == ""
+    (saved,) = state.glob("*.json")
+    original = saved.read_bytes()
+
+    cloud.fault(listing, "WARNING: synthetic inventory may be truncated", exit_code=0)
+    assert not run("incomplete", 1)["diff"]["conclusive"]
+    assert saved.read_bytes() == original
+    cloud.faults.clear()
+
+    intent.write_text(shop.exposure_id("web") + " # fixture decision\n")
+    shop.make_private("api")
+    shop.make_public("worker")
+    comparison = run("changed")["diff"]
+    assert any(
+        item["id"] == shop.exposure_id("web")
+        and item["changes"] == {"intentional": {"old": False, "new": True}}
+        for item in comparison["changed"]
+    )
+    if "--service" not in scope:
+        assert shop.exposure_id("worker") in {
+            item["id"] for item in comparison["new_findings"]
+        }
+        assert shop.exposure_id("api") in {
+            item["id"] for item in comparison["resolved_findings"]
+        }
+    run("unchanged")
+
+
+def test_cloud_review_preserves_truncated_and_damaged_inventory_state(tmp_path):
+    cloud, shop, _ = small_app(tmp_path)
+    state = tmp_path / "state"
+    command = [
+        sys.executable,
+        "-m",
+        "oidome",
+        "review",
+        "--all-projects",
+        "--state-dir",
+        str(state),
+        "--json",
+    ]
+    first = cloud._run(command)
+    assert first.returncode == 0, first.stderr
+    assert json.loads(first.stdout)["status"] == "baseline"
+    (saved,) = state.glob("*.json")
+    original = saved.read_bytes()
+
+    for number in range(scanner.REPORT_LIMIT):
+        shop.grant("roles/editor", f"user:fixture-{number}@example.test")
+    partial = cloud._run(command)
+    assert partial.returncode == 1, partial.stderr
+    payload = json.loads(partial.stdout)
+    assert payload["status"] == "incomplete"
+    assert payload["report"]["projects"][0]["findings_omitted"] > 0
+    assert saved.read_bytes() == original
+
+    damaged = json.loads(original)
+    damaged["projects"].clear()
+    saved.write_text(json.dumps(damaged))
+    damaged_bytes = saved.read_bytes()
+    error = cloud._run(command)
+    assert error.returncode == 2, error.stderr
+    assert "saved baseline is invalid" in error.stderr
+    assert saved.read_bytes() == damaged_bytes
+
+
 def test_overlapping_review_is_retryable(tmp_path):
     repo = copy_repo("web-shop", tmp_path)
     state = tmp_path / "state"
