@@ -1064,3 +1064,28 @@ def test_uv_index_change_preserves_review_until_public_identity_is_verified(tmp_
     assert [
         f["id"] for f in json.loads(recovered.stdout)["diff"]["resolved_findings"]
     ] == [finding]
+
+
+def test_review_recognizes_a_new_cve_alias_across_invocations(tmp_path):
+    repo = copy_repo("api", tmp_path)
+    state = tmp_path / "state"
+    records = tmp_path / "advisories"
+    records.mkdir()
+    source = ADVISORIES / "GHSA-aaaa-bbbb-0003.json"
+    path = records / source.name
+    record = json.loads(source.read_bytes())
+    record.pop("aliases", None)
+    path.write_text(json.dumps(record))
+    first = repo_review(repo, state, "--json", advisories=records)
+    assert first.returncode == 0
+    [finding] = json.loads(first.stdout)["report"]["findings"]
+    assert finding["evidence"]["advisory"] == record["id"]
+
+    record["aliases"] = ["CVE-2099-7321"]
+    path.write_text(json.dumps(record))
+    second = repo_review(repo, state, "--json", advisories=records)
+    assert second.returncode == 0
+    result = json.loads(second.stdout)
+    assert result["status"] == "unchanged"
+    assert result["diff"]["unchanged"] == 1
+    assert result["diff"]["new_findings"] == result["diff"]["resolved_findings"] == []

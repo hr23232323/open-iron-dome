@@ -7,7 +7,7 @@ hand-edited, and the names inside findings can be written by an attacker.
 import json
 import re
 
-from oidome import cloud_run
+from oidome import advisories, cloud_run
 
 # A report holds at most 100 findings per project, so this leaves plenty of room.
 MAX_BYTES = 100 * 1024 * 1024
@@ -160,6 +160,89 @@ def _findings(report):
     }
 
 
+def _advisory_index(findings):
+    """Index validated advisory evidence by repository and locked dependency."""
+    index = {}
+    for finding_id, (finding, project) in findings.items():
+        rule = finding["rule"]
+        if (
+            not project.startswith("repo:")
+            or finding.get("provider") != "repo"
+            or rule not in advisories.RULES
+        ):
+            continue
+        evidence = finding.get("evidence")
+        if not isinstance(evidence, dict):
+            continue
+        lockfile, ecosystem, package, version = dependency = tuple(
+            evidence.get(key) for key in ("lockfile", "ecosystem", "package", "version")
+        )
+        if not all(_is_text(value, ID_LIMIT) for value in dependency):
+            continue
+        if ecosystem not in advisories.ECOSYSTEMS:
+            continue
+        resource = f"{lockfile}/{ecosystem}/{package}@{version}"
+        primary = evidence.get("advisory")
+        ids = evidence.get("advisories")
+        if (
+            finding.get("resource") != resource
+            or not isinstance(primary, str)
+            or finding_id != f"{rule}:{resource}/{primary}"
+            or not isinstance(ids, list)
+            or not all(
+                isinstance(item, str) and advisories.ADVISORY_ID.fullmatch(item)
+                for item in ids
+            )
+            or primary not in ids
+        ):
+            continue
+        for advisory in ids:
+            key = (project, rule, dependency, advisory)
+            index.setdefault(key, set()).add(finding_id)
+    return index
+
+
+def _unique_peers(index, other):
+    """Keep one counterpart per finding, or None when aliases span several."""
+    peers = {}
+    for key, finding_ids in index.items():
+        others = other.get(key)
+        if not others:
+            continue
+        peer = next(iter(others)) if len(others) == 1 else None
+        for finding_id in finding_ids:
+            if peers.setdefault(finding_id, peer) != peer:
+                peers[finding_id] = None
+    return peers
+
+
+def _matched_ids(old, new):
+    """Map new finding IDs to old IDs, preferring exact IDs."""
+    matches = {
+        key: key
+        for key in old.keys() & new.keys()
+        if old[key][1] == new[key][1]
+        or not (old[key][1].startswith("repo:") or new[key][1].startswith("repo:"))
+    }
+    if len(matches) == min(len(old), len(new)):
+        return matches
+    # Include exact matches in the index so a split or merge cannot look
+    # one-to-one just because a finding kept its ID.
+    old_index, new_index = _advisory_index(old), _advisory_index(new)
+    predecessors = _unique_peers(new_index, old_index)
+    successors = _unique_peers(old_index, new_index)
+    matched_old = set(matches.values())
+    for new_id, old_id in predecessors.items():
+        if (
+            old_id is not None
+            and new_id not in matches
+            and old_id not in matched_old
+            and successors.get(old_id) == new_id
+        ):
+            matches[new_id] = old_id
+    return matches
+
+
 def _entry(finding, project, **ours):
     """A finding as listed in the result, with the keys this module adds.
 
@@ -214,7 +297,7 @@ def _public_audience(finding):
 
 
 def compare(old, new, *, exact_scope=False):
-    """Compare two validated reports. Findings are matched by ID."""
+    """Compare two validated reports by ID and unambiguous advisory overlap."""
     times = [report.get("scanned_at") for report in (old, new)]
     if all(TIMESTAMP.fullmatch(str(time)) for time in times) and times[0] > times[1]:
         raise InvalidReport(
@@ -224,11 +307,13 @@ def compare(old, new, *, exact_scope=False):
     new_projects = {_name(project): project for project in _projects(new)}
     old_findings = _findings(old)
     new_findings = _findings(new)
+    matches = _matched_ids(old_findings, new_findings)
+    matched_old = set(matches.values())
 
     added, resolved, not_verified, changed = [], [], [], []
     unchanged = 0
     for finding_id, (finding, project) in new_findings.items():
-        if finding_id not in old_findings:
+        if finding_id not in matches:
             # New only if the old scan covered it. Otherwise first observed.
             reason = _gap(finding, old_projects.get(project), exact_scope)
             if reason:
@@ -238,7 +323,7 @@ def compare(old, new, *, exact_scope=False):
             else:
                 added.append(_entry(finding, project, first_observed=False))
             continue
-        before = old_findings[finding_id][0]
+        before = old_findings[matches[finding_id]][0]
         changes = {
             key: {"old": before[key], "new": finding[key]}
             for key in ("severity", "intentional")
@@ -253,7 +338,7 @@ def compare(old, new, *, exact_scope=False):
         else:
             unchanged += 1
     for finding_id, (finding, project) in old_findings.items():
-        if finding_id in new_findings:
+        if finding_id in matched_old:
             continue
         reason = _gap(finding, new_projects.get(project), exact_scope)
         if reason:

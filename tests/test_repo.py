@@ -623,3 +623,123 @@ def test_private_uv_copy_does_not_hide_public_malware_match(tmp_path, capsys):
     [finding] = report["findings"]
     assert finding["rule"] == MALICIOUS and finding["evidence"]["package"] == "demo"
     assert report["coverage"]["packages"] == 1
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "alias",
+        "related",
+        "merge",
+        "split",
+        "version",
+        "lockfile",
+        "package",
+        "repo",
+        "invalid",
+    ],
+)
+def test_dependency_advisory_history(tmp_path, monkeypatch, capsys, case):
+    monkeypatch.chdir(tmp_path)
+    repo = tmp_path / "example"
+    repo.mkdir()
+    lockfile = repo / "requirements.txt"
+    lockfile.write_text("example-package==1.0\n")
+    data = tmp_path / "advisories"
+    data.mkdir()
+    ghsa = "GHSA-aaaa-bbbb-cccc"
+    other = "GHSA-dddd-eeee-ffff"
+    cve = "CVE-2099-1234"
+
+    def record(identifier, name="example-package", **fields):
+        advisory(
+            data,
+            identifier,
+            "PyPI",
+            name,
+            [{"introduced": "0"}],
+            modified="2099-01-15T00:00:00Z",
+            **fields,
+        )
+
+    if case == "split":
+        record(cve, aliases=[ghsa, other])
+    else:
+        record(ghsa)
+        if case == "merge":
+            record(other)
+
+    old = scan(repo, capsys, data)
+    review = [
+        "review",
+        "--repo",
+        str(repo),
+        "--advisories",
+        str(data),
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--json",
+    ]
+    if case == "alias":
+        assert main(review) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "baseline"
+
+    for path in data.glob("*.json"):
+        path.unlink()
+    if case == "split":
+        record(ghsa)
+        record(other)
+    elif case == "merge":
+        record(cve, aliases=[ghsa, other])
+    elif case == "related":
+        record(cve, related=[ghsa])
+    else:
+        name = "another-package" if case == "package" else "example-package"
+        record(ghsa, name, aliases=[cve])
+        if case == "version":
+            lockfile.write_text("example-package==2.0\n")
+        elif case == "package":
+            lockfile.write_text("another-package==1.0\n")
+        elif case == "lockfile":
+            lockfile.rename(repo / "requirements-prod.txt")
+        elif case == "repo":
+            repo = repo.rename(tmp_path / "different-example")
+
+    new = scan(repo, capsys, data)
+    if case == "invalid":
+        new["findings"][0]["evidence"]["advisories"].append({"id": ghsa})
+    assert ids(old).isdisjoint(ids(new))
+    Path("old.json").write_text(json.dumps(old))
+    Path("new.json").write_text(json.dumps(new))
+    expected_status = 1 if case == "repo" else 0
+    assert main(["diff", "old.json", "new.json", "--json"]) == expected_status
+    result = json.loads(capsys.readouterr().out)
+    assert result["changed"] == []
+    if case == "alias":
+        assert result["unchanged"] == 1
+        assert result["new_findings"] == result["resolved_findings"] == []
+        assert main(review) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "unchanged"
+
+        # A recorded decision follows its exact scan ID, even across an alias match.
+        old_id = next(iter(ids(old)))
+        Path("intent.txt").write_text(f"{old_id}\n")
+        review.extend(["--intent-file", "intent.txt"])
+        record(ghsa, database_specific={"severity": "HIGH"})
+        assert main(review) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["status"] == "changed"
+        (changed,) = result["diff"]["changed"]
+        assert changed["id"] == old_id
+        assert changed["changes"] == {
+            "severity": {"old": "medium", "new": "high"},
+            "intentional": {"old": False, "new": True},
+        }
+    else:
+        assert result["unchanged"] == 0
+        assert {finding["id"] for finding in result["new_findings"]} == ids(new)
+        if case == "repo":
+            assert len(result["not_verified"]) == 1
+        else:
+            resolved_ids = {finding["id"] for finding in result["resolved_findings"]}
+            assert resolved_ids == ids(old)
