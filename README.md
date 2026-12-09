@@ -72,6 +72,9 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Access: user-managed service account keys | | | ✅ | |
 | Access: accounts and people with broad project roles | | | ✅ | |
 | Request logs: review bursts of distinct HTTP 404 paths across local exports | | | ✅ | |
+| Request logs: requests for secret and admin files, and what the app answered | | ○ | | |
+| Request logs: private history across runs | ○ | | | |
+| Cloud Run: secrets set as plain environment values | ○ | | | |
 | Exposure: public Storage buckets | ○ | | | |
 | Changes: who added a key, grant or public setting | ○ | | | |
 | **Your code** | | | | |
@@ -79,7 +82,8 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Dependencies: agent skill downloads and refreshes public advisory data | | | ✅ | |
 | Dependencies: ask an advisory API instead of downloading (opt-in) | ○ | | | |
 | Dependencies: pnpm, Yarn and other lockfiles | ○ | | | |
-| Dependencies: urgency signals, such as known exploitation | ○ | | | |
+| Dependencies: urgency signals, such as known exploitation | | ○ | | |
+| Repository: secret files committed to Git | ○ | | | |
 | **Over time** | | | | |
 | Changes: what is new or gone between two scans | | | ✅ | |
 | One-shot review with private baselines for a repository, selected services, a project or all visible projects | | | ✅ | |
@@ -92,6 +96,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | AWS | ○ | | | |
 | Other clouds | ○ | | | |
 | Structured application authentication events and recurring runtime alerts | ○ | | | |
+| Red teaming: made-up attack inputs that test every rule | ○ | | | |
 
 - **Backlog:** planned, not started.
 - **Next:** planned for the next release.
@@ -110,6 +115,7 @@ Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) 
 
 ## Docs
 
+- [Vision](docs/vision.md): where OIDome is going and what stays fixed
 - [Coverage plan](docs/coverage.md): what is checked, in what order, and the known gaps
 - [Design](docs/design.md): how the CLI and skills fit together
 - [AGENTS.md](AGENTS.md): rules for agents working in this repo

@@ -17,6 +17,17 @@ OIDome grows one area at a time, in the order below. An area is done when it has
 
 Areas 2 to 4 build on each other: runtime identity needs a little IAM, keys and access need the rest. Areas 5 and 6 came before more cloud resources on purpose: depth before breadth. [next-wave.md](next-wave.md) says why. The stages match the roadmap in the [README](../README.md).
 
+### Depth queue
+
+These deepen areas that already exist. They come before area 7, in this order. The long arc is in [vision.md](vision.md).
+
+1. **Requests for secret and admin files.** A stateless request-log rule for paths such as `/.env` or `/.git/config`. A success response means "verify", because many apps answer every path with their index page.
+2. **Known exploitation.** Join a locally supplied CISA KEV catalog to dependency findings (see the acceptance case under Configuration and dependencies below). Exploit likelihood scores (EPSS) come after it.
+3. **Cloud Run secrets and private identity.** Secret-looking environment variables set as plain values (reported by name only), and private services that run as a broad role. Both use reads OIDome already makes.
+4. **Committed secret files.** `.env` files and service account key files tracked in a repository, reported by path only.
+
+Stateful log history waits for a live pilot of the stateless rules. Whether network exposure (databases with public addresses, open firewall rules) goes before or after Storage buckets is the maintainer's decision, as are the new read commands either one needs.
+
 ## Known gaps
 
 ### 1. Cloud Run exposure
