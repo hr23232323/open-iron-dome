@@ -70,7 +70,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 
 ### 6. Dependencies
 
-`oidome scan --repo PATH --advisories PATH` reads `package-lock.json` (versions 2 and 3), `uv.lock`, `poetry.lock` and pinned `requirements*.txt`, and matches each version against advisory records in the OSV format. Run on 14 real repositories with the public npm and PyPI data: 1,300 findings, no known-malicious package, and 4.6 seconds to read the 234,000 npm records.
+`oidome scan --repo PATH --advisories PATH` reads `package-lock.json` (versions 2 and 3), `uv.lock`, `poetry.lock` and pinned `requirements*.txt`, and matches each version against advisory records in the OSV format. Run on 14 real repositories with the public npm and PyPI data: 1,300 findings, no known-malicious package, and 4.6 seconds to read the 234,000 npm records. Checked against the OSV service's own answers for 25 well-known public package versions: all 516 advisory records it returned were matched, with none extra, and merging duplicates left 349 findings.
 
 - **Advisory data is supplied by hand.** OIDome does not download it. See the open decision in [next-wave.md](next-wave.md).
 - `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Pipfile.lock` and lockfiles of other languages are named as unread, not parsed.
