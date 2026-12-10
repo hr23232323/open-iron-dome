@@ -86,3 +86,7 @@ Every report has `scanned_at`. `diff` uses it to refuse two reports given in the
 ## Running before a PyPI release
 
 Agents and people can run the CLI straight from GitHub with `uvx --from git+https://github.com/hr23232323/open-iron-dome oidome`. Skills should pin a tag or commit once releases exist.
+
+## Offline app evidence
+
+The `client`, `access`, `deployment` and `watch` commands read explicitly supplied files. Each reports coverage for its own evidence and can emit JSON. An incomplete comparison retains observations that can be attributed to the selected build, service or interval. The existing scan and diff schemas still describe cloud and repository scans. See the [client](client.md), [deployment](deployment.md) and [CI and scheduler](watch-access.md) input contracts.

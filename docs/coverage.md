@@ -153,6 +153,12 @@ Found by handing the skill to a fresh agent with no other knowledge of the tool.
 
 ## Next depth benchmarks
 
+### Agent benchmark and offline evidence gaps
+
+The [paired agent benchmark](../benchmarks/agent_review/README.md) measures owner decisions on identical evidence and budgets. It includes quiet controls, denied reads, a behaviorally checked policy repair and a separate private case-pack format. Unit and end-to-end tests continue to measure the scanner itself.
+
+The offline commands now check [browser and API artifacts](client.md), [serving revisions and image evidence](deployment.md), and [permission tests and scheduler receipts](watch-access.md). Each guide lists its supported inputs and evidence gaps. New cloud provider reads still follow the resource coverage order.
+
 ### What a scheduled pilot should measure
 
 The first product milestone is one owner's agent reviewing one repo and its service on a chosen schedule. It should identify the last successful check, explain a new finding, and make a missed or incomplete run visible. Replay an unchanged window, interrupt a run, and restart it. Check for duplicate notifications and for a gap incorrectly reported as quiet.

@@ -33,6 +33,15 @@ oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/s
 - **`logs`** reviews up to two local request-log exports for one service. It flags successful responses to secret and admin paths for verification, counts probes, and reports sources reaching eight distinct missing paths within 60 seconds.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
+Four commands review evidence you already have locally:
+
+| Command | Owner question |
+|---|---|
+| [`oidome client`](docs/client.md) | Which hosts appeared in the shipped build or browser session? Which API operations or authentication declarations changed? |
+| [`oidome access`](docs/watch-access.md#check-a-permission-matrix) | Did this build enforce the intended permissions for each tested actor and tenant? |
+| [`oidome deployment`](docs/deployment.md) | Which identity and image serve each traffic allocation, and which supplied network, grant, or vulnerability records match? |
+| [`oidome watch`](docs/watch-access.md#check-a-scheduled-review) | Which scheduled reviews or parts of a log window lack a complete receipt? |
+
 Use **`review`** with the same scope options as `scan` to keep a private local baseline and see changes on later runs. It keeps the last complete, untruncated observation. The dependency and cloud skills show how to run it on an owner-chosen schedule. [Dependency recipe](skills/oidome-deps/SKILL.md#7-on-a-schedule) · [Cloud recipe](skills/oidome-review/SKILL.md#7-say-what-changed-since-last-time)
 
 For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
@@ -90,9 +99,12 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | **Over time** | | | | |
 | Changes: what is new or gone between two scans | | | ✅ | |
 | One-shot review with private baselines for a repository, selected services, a project or all visible projects | | | ✅ | |
+| Browser, API and deployment evidence from local artifacts | | | ✅ | |
+| Permission-test observations and scheduled coverage receipts | | | ✅ | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
 | Agent skill for reviewing dependencies | | | ✅ | |
+| Offline evidence review skill and paired agent evaluation from a checkout | | | ✅ | |
 | One-command install | ○ | | | |
 | **Later** | | | | |
 | Trace changes back to GitHub deployments | ○ | | | |
@@ -108,7 +120,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 
 ## Built for agents
 
-Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. For dependencies, give it the [OIDome deps skill](skills/oidome-deps/SKILL.md) and ask, “Are any of this repo's dependencies vulnerable?” For unusual 404 traffic, use the [request-log skill](skills/oidome-logs/SKILL.md). To fix what a scan found, the [fix skill](skills/oidome-fix/SKILL.md) changes code on small branches, groups them into pull requests and hands every cloud change back to you as ordered commands. Copy the relevant folder from `skills/` into your agent's skills directory.
+Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. For dependencies, give it the [OIDome deps skill](skills/oidome-deps/SKILL.md) and ask, “Are any of this repo's dependencies vulnerable?” For unusual 404 traffic, use the [request-log skill](skills/oidome-logs/SKILL.md). To fix what a scan found, the [fix skill](skills/oidome-fix/SKILL.md) changes code on small branches, groups them into pull requests and hands every cloud change back to you as ordered commands. For browser, CI, deployment and scheduler evidence, use the [offline evidence skill](skills/oidome-evidence/SKILL.md). Copy the relevant folder from `skills/` into your agent's skills directory.
 
 ## Principles
 
@@ -118,6 +130,7 @@ Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) 
 
 ## Docs
 
+- [Agent benchmark](benchmarks/agent_review/README.md) compares the same agent with and without OIDome on synthetic reviews and a policy repair.
 - [Vision](docs/vision.md): where OIDome is going and what stays fixed
 - [Coverage plan](docs/coverage.md): what is checked, in what order, and the known gaps
 - [Design](docs/design.md): how the CLI and skills fit together

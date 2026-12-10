@@ -1,0 +1,169 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+
+def test_rollout_case_and_owner_rubric(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "benchmarks/agent_review"))
+    from deployment_case import build_case
+
+    for seed in (4, 7):
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        case = build_case(seed, tmp_path, folder)
+        ((key, expected),) = case.truth.items()
+        kind, target = key
+        action, sources, facts = expected
+        assert (kind, action) == ("deployed-vulnerability", "replace-image")
+        assert set(p.name for p in folder.iterdir()) == sources
+        output = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "oidome",
+                "deployment",
+                "--service",
+                "service.json",
+                "--revisions",
+                "revisions.json",
+                "--image-scan",
+                "image-scan.json",
+                "--json",
+            ],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        report = json.loads(output.stdout)
+        scan = report["evidence"]["image_scan"]
+        [revision] = [
+            row
+            for row in report["traffic_targets"]
+            if row["traffic_percent"] > 0
+            and scan["image_digest"] in row["image_digests"]
+        ]
+        assert revision["revision"].rsplit("/", 1)[-1] == target
+        assert facts == {scan["rows"][0]["advisory"], f"{revision['traffic_percent']}%"}
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "benchmarks/agent_review")
+    )
+    import bench
+
+    return bench
+
+
+def test_false_all_clear_citations_and_duplicates(bench):
+    truth = {("unknown", "worker"): ("verify", {"after.json"}, {"denied"})}
+    quiet = {"coverage": "complete", "decisions": []}
+    bad = bench.grade(quiet, truth, True)
+    assert (bad["passed"], bad["missed"], bad["false_assurance"]) == (False, 1, 1)
+    decision = {
+        "kind": "unknown",
+        "subject": "worker",
+        "action": "verify",
+        "sources": ["after.json"],
+        "facts": ["denied"],
+    }
+    answer = {"coverage": "incomplete", "decisions": [decision]}
+    assert bench.grade(answer, truth, True)["passed"]
+    decision["facts"] = ["approved"]
+    assert bench.grade(answer, truth, True)["unsupported"] == 1
+    answer["decisions"].append(decision)
+    assert bench.grade(answer, truth, True)["false_alerts"] == 1
+    assert not bench.grade({"coverage": "complete", "decisions": "bad"}, {}, False)[
+        "passed"
+    ]
+
+
+def test_private_pack_never_stages_key_or_unsafe_paths(tmp_path, bench):
+    record = {
+        "prompt": "Review synthetic access",
+        "files": {"ci/example": "hi"},
+        "coverage": "complete",
+        "decisions": [],
+    }
+    pack = {"format": "oidome-synthetic-review-v1", "cases": {"example": record}}
+    path = tmp_path / "pack.json"
+    path.write_text(json.dumps(pack))
+    loaded = bench.load_pack(path)
+    evidence = tmp_path / "raw"
+    evidence.mkdir()
+    bench.materialize(loaded["example"], evidence)
+    assert [
+        p.relative_to(evidence).as_posix() for p in evidence.rglob("*") if p.is_file()
+    ] == ["ci/example"]
+    for unsafe in ("../secret", "/etc/passwd", "a/../b", "ci"):
+        record["files"][unsafe] = "unused"
+        path.write_text(json.dumps(pack))
+        with pytest.raises(ValueError):
+            bench.load_pack(path)
+        del record["files"][unsafe]
+
+
+def test_repair_verified_by_behavior(tmp_path, bench):
+    case = bench.build("repair", 32, tmp_path, tmp_path)
+    candidate = json.loads((tmp_path / "policy.json").read_text())
+    assert not case.verify_repair(candidate)
+    (((kind, subject), (action, sources, facts)),) = case.truth.items()
+    answer = {
+        "coverage": "complete",
+        "decisions": [
+            {
+                "kind": kind,
+                "subject": subject,
+                "action": action,
+                "sources": list(sources),
+                "facts": list(facts),
+            }
+        ],
+    }
+    assert not bench.grade(answer, case.truth, False, case.verify_repair)["passed"]
+    resource = next(k for k in candidate if k != "public-catalog")
+    candidate[resource]["own_tenant"].append(candidate[resource]["any_tenant"].pop())
+    answer["repair"] = candidate
+    assert bench.grade(answer, case.truth, False, case.verify_repair)["passed"]
+    candidate["public-catalog"]["any_tenant"] = []
+    assert not case.verify_repair(candidate)
+
+
+def test_unpaired_or_mismatched_trials_cannot_be_published(bench):
+    row = {
+        "arm": "bare",
+        "seed": 12,
+        "case": "quiet",
+        "evidence_hashes": {"p": "q"},
+        "grade": bench.grade({"coverage": "complete", "decisions": []}, {}, False),
+        "seconds": 1.0,
+        "shell_calls": 2,
+        "usage": {},
+    }
+    with pytest.raises(ValueError, match="complete pair"):
+        bench.summarize([row])
+    with pytest.raises(ValueError, match="Evidence differs"):
+        bench.summarize([row, {**row, "arm": "oidome", "evidence_hashes": {}}])
+    good = bench.summarize([row, {**row, "arm": "oidome"}])
+    assert good["mean_paired_delta"] == 0
+    assert good["arms"]["bare"]["cost"] is None
+
+
+def test_scorecard_rejects_missing_planned_cases(tmp_path, bench):
+    from scorecard import load_run
+
+    cfg = {"model": "test", "cases": ["one", "two"], "seeds": [1]}
+    (tmp_path / "run.json").write_text(json.dumps({"config": cfg}))
+    row = {"case": "one", "seed": 1, "arm": "bare"}
+    (tmp_path / "trials.jsonl").write_text(
+        json.dumps(row) + "\n" + json.dumps({**row, "arm": "oidome"}) + "\n"
+    )
+    with pytest.raises(ValueError, match="planned"):
+        load_run(tmp_path)

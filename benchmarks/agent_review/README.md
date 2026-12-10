@@ -1,0 +1,50 @@
+# Does OIDome help the agent?
+
+Run the same text model, acting through a shell, on the same synthetic app twice. Both runs get stock Python, a shell, raw files and the same fake provider CLI. One also gets OIDome and its skills. The primary outcome is the fraction of owner reviews with every material decision, action, supporting fact and evidence source correct, including the coverage judgment. A policy repair also has to pass behavioral checks.
+
+## Run a pair
+
+Use this checkout's development environment and a local Docker daemon. The model adapter receives only messages from the evaluator. The example adapter calls an already-running OpenAI-compatible text model on loopback port 8080 (`OIDOME_BENCH_MODEL_PORT` overrides it). Use the model ID served by that endpoint.
+
+```sh
+docker pull python:3.13-bookworm
+uv run python benchmarks/agent_review/bench.py --model YOUR_MODEL \
+  --adapter benchmarks/agent_review/local_model.py --out /tmp/oidome-trials \
+  --seeds 17 60 --cases audience denied repo rollout repair
+
+uv run python benchmarks/agent_review/scorecard.py /tmp/oidome-trials
+```
+
+Use a fresh output directory. Select another text-only model transport with `--adapter EXECUTABLE`. It reads one OpenAI-compatible chat completion request from stdin and returns the response to stdout. With no adapter, each model request is a line on stdout and each response a line on stdin. Keep tool execution in the evaluator. Synthetic messages can go to the chosen model provider. OIDome never contacts it.
+
+The evaluator starts a fresh, network-isolated container for every shell call. The mounts contain the same per-case files in both arms. The answer key, developer checkout, home directory, real cloud configuration and model credentials stay outside. Files under /tmp are ephemeral per call. The image is identified by immutable local ID before trials start. To compare against a stronger existing workflow, use `--image` with a pinned local Python image containing the owner's usual offline analysis tools. Both arms then receive those tools.
+
+## Cases and scores
+
+| Case | Owner decision |
+|---|---|
+| first-review | Separate approved public reach from a broad runtime role. |
+| audience, denied, quiet | Compare two snapshots. Notice a wider audience, a denied read or an unchanged week. |
+| repo, repo-quiet | Match exact locked versions and KEV. Respect the fixed-version boundary. |
+| client | Reconcile session, shipped bundle and API evidence, including benign lookalikes. |
+| access, watch | Check tenant test observations and scheduled collection intervals with retries. |
+| rollout | Find the flagged image still allocated ordinary traffic after a source fix. |
+| repair | Submit the corrected repository policy. A separate evaluator exercises own- and cross-tenant behavior for every role and resource, including unrelated public access. |
+
+An exact match earns a full pass. The scorecard also records missed decisions, extraneous or duplicate alerts, unsupported actions or citations, and false claims of complete coverage on incomplete tasks. Missing evidence or an invalid answer cannot earn a pass. The primary rubric deliberately requires a structured answer, so inspect individual trials when wording or extra citations may explain a loss.
+
+The two arms share model ID, sampling settings, maximum completion tokens per turn, turn count, shell output cap and elapsed-time budget. The evaluator alternates arm order across shuffled pairs and starts fresh conversations. A time or turn limit counts as a failed review. A provider or container infrastructure failure interrupts the run. Output records exact image and source fingerprints, actual answers, shell calls, duration, and token counts and billing when reported by the adapter. Unknown cost stays null.
+
+Use `--repeats` for independent attempts at the same case and seed. Seeds vary details, so the headline paired difference and its descriptive bootstrap interval weight scenario families equally. A few synthetic families can only support a pilot claim. Track completion times and false assurances alongside the headline number. A quiet case can score correctly without demonstrating detection skill.
+
+## Keep a blind evaluation
+
+An independent reviewer can write a private pack of synthetic cases before seeing results. The pack is a JSON object with `format` equal to `oidome-synthetic-review-v1` and a `cases` object. Each case has a `prompt`, a `files` map from relative path to literal text, expected `coverage`, and `decisions` containing `kind`, `subject`, `action`, `sources` and `facts`. The pack is data. Only the files and prompt reach the agent. Keep the pack and trial-level answers outside the public repo while the cases are held back.
+
+```sh
+uv run python benchmarks/agent_review/bench.py --model YOUR_MODEL \
+  --adapter benchmarks/agent_review/local_model.py --out /tmp/oidome-blind \
+  --holdout /path/to/private-synthetic-pack.json --seeds 1 --repeats 3
+```
+
+To track releases, run both arms again. Use `scorecard.py NEW --previous OLD` to compare common tasks with the same model, environment, budgets, protocol, evidence and grading key. A model upgrade needs a fresh baseline. A human pilot should separately measure time saved and whether the owner actually acted on the advice.
