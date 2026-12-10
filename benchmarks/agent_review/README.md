@@ -61,3 +61,9 @@ uv run python benchmarks/agent_review/bench.py --model YOUR_MODEL \
 For a shareable result use `scorecard.py RUN --share NEW_DIRECTORY`. It includes scores, budgets and evidence fingerprints while keeping raw answers, shell commands, holdout filenames and local paths private.
 
 To track releases, run both arms again. Use `scorecard.py NEW --previous OLD` to compare common tasks with the same model, environment, budgets, protocol, evidence and grading key. A model upgrade needs a fresh baseline. A human pilot should separately measure time saved and whether the owner actually acted on the advice.
+
+## Audit decision quality
+
+The structured score remains the primary metric. For a separate review of semantic correctness, run `adjudicate.py prepare RUN --out PRIVATE_DIRECTORY` with the checkout and original raw trials used for that run. Add `--holdout PACK` for private tasks. Only `sheet.json` goes to two independent adjudicators. It contains the task, required decisions and submitted answer, with randomized IDs and no trial arm or command history. Keep the mapping and the sheet private for held-back cases.
+
+Each adjudicator returns a JSON object mapping every sheet ID to `pass` or `fail`. Use `adjudicate.py score mapping.json first.json second.json`. Report consensus passes, disagreements and missing submissions per arm. A behavioral repair must still pass its executable checks. Preserve the original structured scores when an answer makes sense to a reader but misses the answer contract.

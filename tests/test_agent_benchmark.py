@@ -244,3 +244,60 @@ def test_shared_scores_match_private_results_without_exposing_evidence(tmp_path,
     assert compare_runs(raw, load_run(target)) == (1, 0, 0)
     with pytest.raises(ValueError):
         share(raw, target)
+
+
+def test_blind_audit_hides_the_arm_and_reports_disagreements(tmp_path, bench):
+    from adjudicate import prepare, tally
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    world = tmp_path / "world"
+    world.mkdir()
+    case = bench.build("repair", 5, tmp_path, world)
+    truthrow = next(iter(case.truth.items()))
+    (kind, subject), (act, sources, facts) = truthrow
+    row = {
+        "case": "repair",
+        "seed": 5,
+        "arm": "oidome",
+        "task_hash": bench.task_hash(case),
+        "reason": "submitted",
+        "seconds": 1,
+        "usage": {},
+        "shell_calls": 1,
+        "commands": ["private-history"],
+        "evidence_hashes": bench.fingerprints(world),
+        "grade": bench.grade(None, case.truth, False, case.verify_repair),
+        "answer": {
+            "coverage": "complete",
+            "decisions": [
+                {
+                    "kind": kind,
+                    "subject": subject,
+                    "action": act,
+                    "sources": list(sources),
+                    "facts": list(facts),
+                }
+            ],
+        },
+    }
+    (raw / "run.json").write_text(
+        json.dumps({"config": {"cases": ["repair"], "seeds": [5]}})
+    )
+    (raw / "trials.jsonl").write_text(
+        json.dumps(row)
+        + "\n"
+        + json.dumps({**row, "arm": "bare", "answer": None})
+        + "\n"
+    )
+    output = tmp_path / "judges"
+    prepare(raw, output)
+    sheet = json.loads((output / "sheet.json").read_text())
+    [item] = sheet["items"]
+    assert "arm" not in item and "private-history" not in str(sheet)
+    mapping = json.loads((output / "mapping.json").read_text())
+    labels = {item["id"]: "pass"}
+    scores = tally(mapping, labels, {item["id"]: "fail"})
+    assert scores["oidome"]["disputed"] == scores["bare"]["no_submission"] == 1
+    with pytest.raises(ValueError):
+        tally(mapping, {}, labels)
