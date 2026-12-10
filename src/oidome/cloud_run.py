@@ -25,7 +25,8 @@ BROAD_NEXT_STEP = (
 )
 SERVICE_KEY = re.compile(
     rf"(?:{'|'.join(map(re.escape, RULES))})"
-    r":projects/[^/]+/locations/([^/]+)/services/([^/]+)"
+    r":projects/[^/]+/locations/([^/]+)/services/([^/]+?)"
+    r"(?:/env/[A-Za-z_][A-Za-z0-9_]*)?"
 )
 SERVICE_FORMAT = (
     f'json(metadata.name,metadata.labels."{LOCATION}",'
@@ -49,9 +50,10 @@ SECRET_WORDS = {
     "CREDENTIALS",
     "PRIVATE",
 }
-ENV_NAME_LIMIT = 20
 SECRET_NEXT_STEP = (
-    "Move these values to Secret Manager and reference them in the service template."
+    "Move this value to Secret Manager and reference it in the service template. "
+    "If the app sends it to browsers by design, such as a public analytics token, "
+    "Secret Manager does not hide it: confirm it is meant to be public instead."
 )
 # Principals that make a grant public. allAuthenticatedUsers is any Google account.
 PUBLIC_AUDIENCES = {
@@ -114,9 +116,11 @@ def _field(value, *path):
 
 
 def _check_plain_secrets(result, resource, service):
-    """Inspect only env names and reference metadata in the latest template."""
+    """Inspect only env names and reference metadata in the latest template.
+
+    Each name is its own finding: one value may be a public token, another unused.
+    """
     names = set()
-    invalid = 0
     containers = _field(service, "spec", "template", "spec", "containers")
     if containers is None:
         return
@@ -135,7 +139,6 @@ def _check_plain_secrets(result, resource, service):
         for variable in variables:
             name = _field(variable, "name")
             if not isinstance(name, str) or not ENV_NAME.fullmatch(name):
-                invalid += 1
                 continue
             if _field(variable, "valueFrom", "secretKeyRef") is not None:
                 continue
@@ -146,19 +149,15 @@ def _check_plain_secrets(result, resource, service):
                 or upper.endswith(("_DSN", "DATABASE_URL"))
             ):
                 names.add(name)
-    if names:
+    for name in sorted(names):
         result.findings.append(
             {
-                "id": f"{PLAIN_SECRET_RULE}:{resource}",
+                "id": f"{PLAIN_SECRET_RULE}:{resource}/env/{name}",
                 "rule": PLAIN_SECRET_RULE,
                 "provider": "gcp",
                 "resource": resource,
                 "severity": "medium",
-                "evidence": {
-                    "variable_names": sorted(names)[:ENV_NAME_LIMIT],
-                    "variable_count": len(names),
-                    "invalid_names_dropped": invalid,
-                },
+                "evidence": {"variable_name": name},
                 "next_step": SECRET_NEXT_STEP,
             }
         )

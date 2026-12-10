@@ -113,10 +113,16 @@ def test_secret_names_across_containers_survive_an_unreadable_env_list(
     assert main([*SCAN, "--json"]) == 1
     output = capsys.readouterr().out
     assert "synthetic-malformed-input" not in output
-    secret, exposure = json.loads(output)["findings"]
+    *secrets, exposure = json.loads(output)["findings"]
     assert exposure["rule"] == cloud_run.RULE
-    assert secret["evidence"]["variable_names"] == ["APP_TOKEN", "DB_PASSWORD"]
-    assert secret["evidence"]["variable_count"] == 2
+    resource = "projects/example-project/locations/us-central1/services/web"
+    assert [(s["id"], s["evidence"]) for s in secrets] == [
+        (
+            f"{cloud_run.PLAIN_SECRET_RULE}:{resource}/env/{name}",
+            {"variable_name": name},
+        )
+        for name in ("APP_TOKEN", "DB_PASSWORD")
+    ]
 
 
 def test_scan_evaluates_service_settings(monkeypatch, capsys):

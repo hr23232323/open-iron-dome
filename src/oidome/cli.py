@@ -242,16 +242,10 @@ def _print_keys(findings, color):
 def _print_plain_secrets(findings, color):
     rows = []
     for finding in findings:
-        evidence = finding["evidence"]
-        names = evidence["variable_names"]
-        label = ", ".join(names)
-        if omitted := evidence["variable_count"] - len(names):
-            label += f" (+{omitted} more)"
-        if invalid := evidence["invalid_names_dropped"]:
-            label += f" ({invalid} invalid names dropped)"
-        rows.append((*_place(finding), label, _review(finding)))
+        name = finding["evidence"]["variable_name"]
+        rows.append((*_place(finding), name, _review(finding)))
     _print_table(
-        ("Service", "Region", "Variables", "Review"), rows, [""] * len(rows), color
+        ("Service", "Region", "Variable", "Review"), rows, [""] * len(rows), color
     )
 
 
@@ -670,8 +664,11 @@ def _diff_resource(entry):
     if entry["rule"] == repo_files.RULE:
         return resource
     resource = resource.removeprefix(f"projects/{entry['project']}/")
-    if service := re.fullmatch(r"locations/([^/]+)/services/([^/]+)", resource):
-        return f"{service[2]} ({service[1]})"
+    if service := re.fullmatch(
+        r"locations/([^/]+)/services/([^/]+)(?:/env/([A-Za-z0-9_]+))?", resource
+    ):
+        name = f"{service[2]} ({service[1]})"
+        return f"{name}, {service[3]}" if service[3] else name
     if key := re.fullmatch(r"serviceAccounts/([^/]+)/keys/([^/]+)", resource):
         account = _account_label(key[1]).removeprefix("the ") or key[1]
         return f"{account}, key {key[2][:8]}"

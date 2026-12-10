@@ -200,7 +200,7 @@ def test_worker_env_and_identity_survive_independent_policy_failures(
     if app_scan:
         args.extend(["--service", "worker"])
     resource = "projects/demo-shop/locations/us-central1/services/worker"
-    plain = f"gcp.cloud-run.plain-secret-env:{resource}"
+    plain = f"gcp.cloud-run.plain-secret-env:{resource}/env/STRIPE_SECRET_KEY"
     identity = shop.private_identity_id("worker")
     cloud.record_intent(plain)
     cloud.record_intent(identity)
@@ -210,7 +210,7 @@ def test_worker_env_and_identity_survive_independent_policy_failures(
     assert {f["id"] for f in scan.findings if f["intentional"]} == {identity, plain}
     assert "intent_review" not in scan.report
     assert scan.severities[plain] == scan.severities[identity] == "medium"
-    assert findings[plain]["evidence"]["variable_names"] == ["STRIPE_SECRET_KEY"]
+    assert findings[plain]["evidence"] == {"variable_name": "STRIPE_SECRET_KEY"}
     assert findings[identity]["evidence"]["uses_default_compute_account"]
     if app_scan:
         assert scan.finding_ids == {plain, identity}
@@ -244,7 +244,7 @@ def test_worker_env_and_identity_survive_independent_policy_failures(
     assert plain in partial.finding_ids and identity not in partial.finding_ids
 
 
-def test_plain_secret_names_are_validated_and_capped(tmp_path):
+def test_each_plain_secret_name_is_its_own_finding(tmp_path):
     cloud = FakeCloud(tmp_path)
     shop = cloud.project("demo-shop")
     names = [
@@ -255,18 +255,32 @@ def test_plain_secret_names_are_validated_and_capped(tmp_path):
         "APP_DSN",
         "DATABASE_URL",
     ]
-    names += [f"SVC_{i}_TOKEN" for i in range(19)]
     others = ["TOKENIZER", "PUBLIC_KEY", "DSN_HOST", "IGNORE ME_KEY", "BAD-SECRET"]
     shop.service("worker", env=[{"name": n} for n in names + others])
     scan = cloud.scan(*SCAN_SHOP)
-    [finding] = scan.findings
-    assert finding["evidence"] == {
-        "variable_names": sorted(names)[:20],
-        "variable_count": 25,
-        "invalid_names_dropped": 2,
-    }
+    assert [f["evidence"]["variable_name"] for f in scan.findings] == sorted(names)
+    assert all(
+        f["id"].endswith("/env/" + f["evidence"]["variable_name"])
+        for f in scan.findings
+    )
+    for name in names:
+        assert name in scan.stdout
     for name in others:
         assert name not in scan.stdout + scan.stderr
+
+
+def test_each_secret_name_gets_its_own_decision(tmp_path):
+    cloud = FakeCloud(tmp_path)
+    shop = cloud.project("demo-shop")
+    shop.service("web", env=[{"name": "ANALYTICS_KEY"}, {"name": "LLM_API_KEY"}])
+    resource = "projects/demo-shop/locations/us-central1/services/web"
+    public_token = f"gcp.cloud-run.plain-secret-env:{resource}/env/ANALYTICS_KEY"
+    cloud.record_intent(public_token)
+    scan = cloud.scan(*SCAN_SHOP, "--json")
+    assert {f["id"]: f["intentional"] for f in scan.findings} == {
+        public_token: True,
+        f"gcp.cloud-run.plain-secret-env:{resource}/env/LLM_API_KEY": False,
+    }
 
 
 def test_moving_env_to_secret_manager_resolves_only_its_finding(tmp_path):
