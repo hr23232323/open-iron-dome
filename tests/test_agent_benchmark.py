@@ -167,3 +167,33 @@ def test_scorecard_rejects_missing_planned_cases(tmp_path, bench):
     )
     with pytest.raises(ValueError, match="planned"):
         load_run(tmp_path)
+
+
+def test_equivalent_evidence_preserves_scope_and_refuses_invented_sources(bench):
+    truth = {
+        ("unknown", "worker"): ("verify", {"after.json"}, {"run.services.getIamPolicy"})
+    }
+    qualified = "projects/sample/locations/region/services/worker"
+    aliases = {qualified: "worker"}
+    row = {
+        "kind": "unknown",
+        "subject": qualified,
+        "action": "verify",
+        "sources": ["/case/after.json", "./before.json"],
+        "facts": ["denied permission: run.services.getIamPolicy"],
+    }
+    answer = {"coverage": "incomplete", "decisions": [row]}
+    files = {"before.json", "after.json"}
+
+    def passed():
+        return bench.grade(answer, truth, True, files=files, aliases=aliases)["passed"]
+
+    assert passed()
+    row["sources"].append("imaginary.json")
+    assert not passed()
+    row["sources"].pop()
+    row["subject"] = qualified.replace("/sample/", "/unrelated/")
+    assert not passed()
+    row["subject"] = qualified
+    row["facts"] = ["not denied permission: run.services.getIamPolicy"]
+    assert not passed()

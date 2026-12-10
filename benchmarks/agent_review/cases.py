@@ -34,6 +34,7 @@ class Case:
     truth: dict
     verify_repair: Callable | None = None
     coverage: str | None = None
+    aliases: dict | None = None
 
 
 def save(path, data):
@@ -129,6 +130,10 @@ def cloud_case(kind, seed, work, evidence):
         prompt + f" Project is {project}. Files ending cloud.json are the raw fake "
         "provider state. A matching faults entry overrides the stored read.",
         truth,
+        aliases={
+            f"projects/{project}/locations/{scope}/services/{name}": name
+            for name in names
+        },
     )
 
 

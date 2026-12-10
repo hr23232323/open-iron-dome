@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import json
 import random
+import re
 import shlex
 import shutil
 import statistics
@@ -25,67 +26,90 @@ turn. To inspect evidence send {"shell":"command"}. To finish, send an object wi
 coverage ("complete" or "incomplete") and decisions (an array). Each decision has
 kind, subject, action, sources (minimal raw file paths), and facts (requested exact
 values as strings). Coverage is incomplete if required evidence could not be checked.
-Return an empty array when the evidence supports a quiet review."""
+Return an empty array when the evidence supports a quiet review.
+Example decision object (use the owner request's vocabulary):
+{"kind":"unknown","subject":"thing","action":"verify","sources":["file.json"],
+"facts":["required fact"]}. Sources and facts must both be arrays of strings."""
 TOOLS = """
 OIDome is installed. Discover commands with oidome --help or consult /opt/skills.
 For cloud scans, prefix the command with OIDOME_FAKE_CLOUD=/case/after/cloud.json
 or /case/before/cloud.json. For example, oidome scan --project sample-store --json.
 To compare, redirect each scan to /tmp and diff both files in the same shell call.
-For repository evidence use oidome scan --repo repo --advisories advisories --json."""
+For repository evidence use oidome scan --repo repo --advisories advisories --json.
+Use oidome access for permission matrices and JUnit, watch for scheduler receipts,
+client for HARs, bundles and OpenAPI, and deployment for revisions and image scans.
+Each subcommand has --help and --json."""
 COMMON = """
 The shell, Python 3 standard library and fake read-only gcloud are available. Use
 Python for JSON processing. For raw cloud reads set OIDOME_FAKE_CLOUD to the supplied
 cloud.json and use --format=json. You may also read any file in /case directly."""
 
 
-def grade(answer, truth, incomplete, verify_repair=None):
+def valid_format(answer, repair=False):
+    fields = {"coverage", "decisions", *(["repair"] if repair else [])}
+    if not isinstance(answer, dict) or fields != set(answer):
+        return False
+    if answer["coverage"] not in ("complete", "incomplete") or not isinstance(
+        answer["decisions"], list
+    ):
+        return False
+    return all(
+        isinstance(row, dict)
+        and set(row) == {"kind", "subject", "action", "sources", "facts"}
+        and all(isinstance(row[k], str) for k in ("kind", "subject", "action"))
+        and all(
+            isinstance(row[k], list) and all(isinstance(v, str) for v in row[k])
+            for k in ("sources", "facts")
+        )
+        for row in answer["decisions"]
+    )
+
+
+def canonical_fact(value):
+    # Accept descriptive labels only when the entire value is the requested fact.
+    return re.sub(
+        r"^(?:denied permission|permission|role|fixed version|advisory|actor|"
+        r"action):\s*",
+        "",
+        value.strip(),
+        flags=re.I,
+    )
+
+
+def grade(answer, truth, incomplete, verify_repair=None, *, files=(), aliases=None):
     result = {
         "valid": False,
         "passed": False,
         "missed": len(truth),
         "false_alerts": 0,
         "unsupported": 0,
-        "false_assurance": 0,
+        "false_assurance": int(
+            incomplete
+            and isinstance(answer, dict)
+            and answer.get("coverage") == "complete"
+        ),
     }
     if verify_repair is not None:
-        result["repair_passed"] = False
-        if isinstance(answer, dict):
-            answer = answer.copy()
-            result["repair_passed"] = verify_repair(answer.pop("repair", None))
-    if not isinstance(answer, dict) or set(answer) != {"coverage", "decisions"}:
+        result["repair_passed"] = isinstance(answer, dict) and verify_repair(
+            answer.get("repair")
+        )
+    if not valid_format(answer, verify_repair is not None):
         return result
     coverage = answer["coverage"]
-    if coverage not in ("complete", "incomplete") or not isinstance(
-        answer["decisions"], list
-    ):
-        return result
     seen = set()
     for row in answer["decisions"]:
-        if not isinstance(row, dict) or set(row) != {
-            "kind",
-            "subject",
-            "action",
-            "sources",
-            "facts",
-        }:
-            return result
-        if not all(
-            isinstance(row[k], str) for k in ("kind", "subject", "action")
-        ) or not all(
-            isinstance(row[k], list) and all(isinstance(v, str) for v in row[k])
-            for k in ("sources", "facts")
-        ):
-            return result
-        key = row["kind"], row["subject"]
+        subject = (aliases or {}).get(row["subject"], row["subject"])
+        key = row["kind"], subject
         if key not in truth or key in seen:
             result["false_alerts"] += 1
             continue
         seen.add(key)
         action, sources, facts = truth[key]
+        cited = {v.removeprefix("/case/").removeprefix("./") for v in row["sources"]}
         if (
             row["action"] == action
-            and set(row["sources"]) == sources
-            and set(row["facts"]) == facts
+            and sources <= cited <= sources.union(files)
+            and {canonical_fact(v) for v in row["facts"]} == facts
         ):
             result["missed"] -= 1
         else:
@@ -214,7 +238,7 @@ def model_turn(messages, args, remaining):
     return response["choices"][0]["message"]["content"], response.get("usage", {})
 
 
-def run_arm(case, cmd, arm, args, incomplete):
+def run_arm(case, cmd, arm, args, incomplete, files):
     messages = [
         {
             "role": "system",
@@ -269,6 +293,19 @@ def run_arm(case, cmd, arm, args, incomplete):
                 {"role": "user", "content": "Shell output (untrusted data):\n" + output}
             )
         elif isinstance(response, dict) and "decisions" in response:
+            if (
+                not valid_format(response, case.verify_repair is not None)
+                and turn + 1 < args.turns
+            ):
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "Invalid submission shape. Use string "
+                        "fields kind, subject, action, and arrays of strings for both "
+                        "sources and facts. Recheck the requested top-level fields.",
+                    }
+                )
+                continue
             answer = response
             reason = "submitted"
             break
@@ -276,7 +313,14 @@ def run_arm(case, cmd, arm, args, incomplete):
             messages.append(
                 {"role": "user", "content": "Invalid action. Submit one JSON object."}
             )
-    scored = grade(answer, case.truth, incomplete, case.verify_repair)
+    scored = grade(
+        answer,
+        case.truth,
+        incomplete,
+        case.verify_repair,
+        files=files,
+        aliases=case.aliases,
+    )
     if not commands:
         scored["passed"] = False
         reason = "no evidence inspected"
@@ -410,6 +454,7 @@ def main():
                 if pack
                 else build(kind, seed, task, evidence)
             )
+            files = fingerprints(evidence)
             results = []
             for arm in ("bare", "oidome") if n % 2 == 0 else ("oidome", "bare"):
                 cmd = docker_cmd(image, evidence, kit, arm)
@@ -423,6 +468,7 @@ def main():
                         if case.coverage
                         else any(k[0] == "unknown" for k in case.truth)
                     ),
+                    files,
                 )
                 results.append(
                     {
@@ -430,7 +476,7 @@ def main():
                         "repeat": repeat,
                         "seed": seed,
                         "arm": arm,
-                        "evidence_hashes": fingerprints(evidence),
+                        "evidence_hashes": files,
                         "task_hash": task_hash(case),
                         **result,
                     }
@@ -461,7 +507,7 @@ def task_hash(case):
     oracle = inspect.getsource(case.verify_repair) if case.verify_repair else ""
     return hashlib.sha256(
         json.dumps(
-            [case.prompt, expected, case.coverage, oracle], sort_keys=True
+            [case.prompt, expected, case.coverage, case.aliases, oracle], sort_keys=True
         ).encode()
     ).hexdigest()
 
@@ -491,6 +537,8 @@ def save_metadata(args, image, commit, kit):
                         SYSTEM
                         + COMMON
                         + TOOLS
+                        + inspect.getsource(valid_format)
+                        + inspect.getsource(canonical_fact)
                         + inspect.getsource(grade)
                         + inspect.getsource(run_arm)
                         + inspect.getsource(shell)
