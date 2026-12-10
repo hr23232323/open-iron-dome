@@ -15,6 +15,7 @@ from oidome import (
     advisories,
     client,
     cloud_run,
+    deployment,
     diff,
     iam,
     repo_files,
@@ -157,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Print aggregate evidence as JSON."
     )
 
-    for module in (access, client, watch):
+    for module in (access, client, deployment, watch):
         module.add_parser(commands)
 
     return parser
@@ -884,6 +885,7 @@ def main(argv: list[str] | None = None) -> int:
     offline = {
         "access": access,
         "client": client,
+        "deployment": deployment,
         "watch": watch,
     }
     if args.command in offline:
