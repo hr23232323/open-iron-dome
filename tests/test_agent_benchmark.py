@@ -197,3 +197,50 @@ def test_equivalent_evidence_preserves_scope_and_refuses_invented_sources(bench)
     row["subject"] = qualified
     row["facts"] = ["not denied permission: run.services.getIamPolicy"]
     assert not passed()
+
+
+def test_shared_scores_match_private_results_without_exposing_evidence(tmp_path, bench):
+    from scorecard import compare_runs, load_run, share
+
+    cfg = {
+        "model": "example",
+        "cases": ["case"],
+        "seeds": [1],
+        "workers": 1,
+        "wall_seconds": 60,
+        "turns": 3,
+        "max_tokens": 400,
+        "holdout": "/private/key.json",
+    }
+    meta = {"image": "sha256:fake", "config": cfg, "protocol": "v1"}
+    rows = [
+        {
+            "case": "case",
+            "seed": 1,
+            "arm": arm,
+            "task_hash": "hash",
+            "reason": "submitted",
+            "seconds": 1,
+            "usage": {},
+            "shell_calls": 1,
+            "commands": ["private-command"],
+            "answer": {"private-answer": True},
+            "evidence_hashes": {"private-file": "hash"},
+            "grade": bench.grade({"coverage": "complete", "decisions": []}, {}, False),
+        }
+        for arm in ("bare", "oidome")
+    ]
+    raw = meta, rows, bench.summarize(rows)
+    target = tmp_path / "shared"
+    share(raw, target)
+    exported = "".join(p.read_text() for p in target.iterdir())
+    for hidden in (
+        "private-command",
+        "private-answer",
+        "private-file",
+        "/private/key.json",
+    ):
+        assert hidden not in exported
+    assert compare_runs(raw, load_run(target)) == (1, 0, 0)
+    with pytest.raises(ValueError):
+        share(raw, target)

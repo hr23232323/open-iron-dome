@@ -58,4 +58,6 @@ uv run python benchmarks/agent_review/bench.py --model YOUR_MODEL \
   --holdout /path/to/private-synthetic-pack.json --seeds 1 --repeats 3
 ```
 
+For a shareable result use `scorecard.py RUN --share NEW_DIRECTORY`. It includes scores, budgets and evidence fingerprints while keeping raw answers, shell commands, holdout filenames and local paths private.
+
 To track releases, run both arms again. Use `scorecard.py NEW --previous OLD` to compare common tasks with the same model, environment, budgets, protocol, evidence and grading key. A model upgrade needs a fresh baseline. A human pilot should separately measure time saved and whether the owner actually acted on the advice.

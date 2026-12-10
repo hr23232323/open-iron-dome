@@ -1,7 +1,9 @@
 """Print the paired results for a run and compare common cases across releases."""
 
 import argparse
+import hashlib
 import json
+import tempfile
 from pathlib import Path
 
 from bench import summarize
@@ -92,6 +94,53 @@ def print_run(meta, rows, summary):
         )
 
 
+def evidence_digest(row):
+    hashes = row["evidence_hashes"]
+    if set(hashes) == {"private-synthetic-bundle"}:
+        return hashes["private-synthetic-bundle"]
+    return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+def share(current, destination):
+    """Write scored trial metadata, omitting model answers, commands and file names."""
+    meta, rows, summary = current
+    if destination.exists():
+        raise ValueError("Use a new scorecard directory.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    public = []
+    for row in rows:
+        clean = {
+            k: row[k]
+            for k in (
+                "case",
+                "seed",
+                "arm",
+                "grade",
+                "reason",
+                "seconds",
+                "shell_calls",
+                "usage",
+                "repeat",
+                "task_hash",
+            )
+            if k in row
+        }
+        clean["evidence_hashes"] = {"private-synthetic-bundle": evidence_digest(row)}
+        public.append(json.dumps(clean))
+    config = {**meta["config"], "out": "RUN_DIRECTORY", "adapter": "text-only"}
+    if config.get("holdout"):
+        config["holdout"] = "PRIVATE_SYNTHETIC_CASE_PACK"
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        result = Path(tmp) / "scorecard"
+        result.mkdir()
+        (result / "run.json").write_text(
+            json.dumps({**meta, "config": config}, indent=2) + "\n"
+        )
+        (result / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        (result / "trials.jsonl").write_text("\n".join(public) + "\n")
+        result.rename(destination)
+
+
 def compare_runs(a, b):
     for key in ("model", "max_tokens", "turns", "wall_seconds"):
         if a[0]["config"][key] != b[0]["config"][key]:
@@ -110,7 +159,7 @@ def compare_runs(a, b):
     common = [
         k
         for k in first.keys() & second.keys()
-        if first[k]["evidence_hashes"] == second[k]["evidence_hashes"]
+        if evidence_digest(first[k]) == evidence_digest(second[k])
         and first[k].get("task_hash")
         and first[k]["task_hash"] == second[k].get("task_hash")
     ]
@@ -125,9 +174,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument(
+        "--share", type=Path, help="Write a shareable scorecard to a new directory."
+    )
     args = parser.parse_args()
     current = load_run(args.run)
     print_run(*current)
+    if args.share:
+        share(current, args.share)
     if args.previous:
         count, before, after = compare_runs(load_run(args.previous), current)
         print(
