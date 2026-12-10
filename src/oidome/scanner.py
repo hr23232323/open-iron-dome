@@ -87,9 +87,9 @@ class Scan:
         self.errors.append(error)
 
 
-def _add_roles(result, progress):
+def _add_roles(result, progress, identities):
     """Say who holds broad roles, and what the accounts behind findings can do."""
-    if not result.findings and not result.project_scope:
+    if not result.listed and not result.project_scope:
         return
     if progress:
         progress("Reading project roles…")
@@ -100,7 +100,7 @@ def _add_roles(result, progress):
         roles = None
     result.policy_read = roles is not None
     iam.add_key_roles(result, roles)
-    cloud_run.add_identity(result, roles)
+    cloud_run.add_identity(result, roles, identities)
     if result.project_scope and roles is not None:
         iam.add_broad_members(result, roles)
 
@@ -115,11 +115,11 @@ def _collect(project, progress, services_requested=()):
             "with --project YOUR_PROJECT_ID.",
         )
         return result
-    cloud_run.collect_services(result, progress, services_requested)
+    identities = cloud_run.collect_services(result, progress, services_requested)
     if not services_requested:
         result.project_scope = True
         iam.collect_keys(result, progress)
-    _add_roles(result, progress)
+    _add_roles(result, progress, identities)
     return result
 
 

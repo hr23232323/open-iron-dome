@@ -115,7 +115,14 @@ def service_json(number, service):
                 "serving.knative.dev/lastModifier": "dev@example.test",
             },
         },
-        "spec": {"template": {"spec": {"serviceAccountName": service["account"]}}},
+        "spec": {
+            "template": {
+                "spec": {
+                    "serviceAccountName": service["account"],
+                    "containers": [{"env": service.get("env", [])}],
+                }
+            }
+        },
         "status": {
             "url": urls[1],
             "conditions": [

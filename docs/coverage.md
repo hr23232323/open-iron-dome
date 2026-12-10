@@ -7,7 +7,7 @@ OIDome grows one area at a time, in the order below. An area is done when it has
 | # | Area | Stage | The question it answers |
 |---|---|---|---|
 | 1 | Cloud Run exposure | Alpha | Which services can anyone on the internet call? |
-| 2 | Cloud Run runtime identity | Alpha | What could a public service do to the project if it were taken over? |
+| 2 | Cloud Run runtime identity | Alpha | Which services run with broad access to the project? |
 | 3 | Service account keys | Alpha | Which accounts have long-lived keys someone could have copied? |
 | 4 | Project access | Alpha | Which accounts and people hold broad roles on the project? |
 | 5 | Changes between scans | Alpha | What is new or gone since the last scan? |
@@ -23,7 +23,7 @@ These deepen areas that already exist. They come before area 7, in this order. T
 
 1. **Requests for secret and admin files.** A single successful request for `/.env` falls outside the distinct-404 rule. The Alpha rule checks known sensitive paths at every response status.
 2. **Known exploitation.** Available in Alpha. Repository scans prioritize exact CVE and alias matches in a local CISA KEV catalog. Review reports changes in catalog membership. The acceptance case below is covered by synthetic CLI tests. Exploit likelihood scores (EPSS) are still pending.
-3. **Cloud Run secrets and private identity.** Secret-looking environment variables set as plain values (reported by name only), and private services that run as a broad role. Both use reads OIDome already makes.
+3. **Cloud Run secrets and private identity (Alpha).** Project and app scans check the latest template for secret-looking environment names with literal values and private services for broad project roles on their runtime accounts.
 4. **Committed secret files.** `.env` files and service account key files tracked in a repository, reported by path only.
 
 Stateful log history waits for a live pilot of the stateless rules. Whether network exposure (databases with public addresses, open firewall rules) goes before or after Storage buckets is the maintainer's decision, as are the new read commands either one needs.
@@ -36,7 +36,10 @@ Stateful log history waits for a live pilot of the stateless rules. Whether netw
 - A public grant with an IAM condition is skipped without a finding.
 - A service behind a load balancer (`internal-and-cloud-load-balancing`) is treated as not public.
 - Custom domains are not listed. Only the `run.app` addresses are. Listing them needs a new read command (domain mappings).
-- Services that were checked and are not public are counted but not named.
+- Services without findings are counted but not named.
+- A literal secret in the latest template can be exposed to project viewers. Detection by variable name misses secrets with ordinary names.
+- Only the latest template is read. A revision that still serves traffic can carry an older literal secret.
+- The scan asks gcloud for variable names and `valueFrom` only, never values. The fake gcloud does not apply `--format`, so the shape of that nested projection is unverified until a real read-only run.
 - Whether the app has its own login is not checked.
 
 ### 2. Cloud Run runtime identity
@@ -45,7 +48,8 @@ Each public service's finding lists its runtime account's project roles. When th
 
 - Only project-level roles are read. Roles inherited from a folder or organization, and grants on single resources, are not.
 - Roles that let a member act as the project's service accounts (Service Account Token Creator, Key Admin, Admin and User) are not broad roles yet. One real account behind a finding holds Token Creator.
-- Roles are read only for public services. A private service running as Editor is not reported.
+- A private worker running as Editor now gets a medium finding. Checking its identity requires a known exposure result, the template account and a readable project policy.
+- Cloud Run uses the default Compute Engine account unless told otherwise, and that account often holds Editor. Expect one medium finding per private service until the owner moves services to dedicated accounts.
 
 ### 3. Service account keys
 

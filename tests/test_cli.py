@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 
@@ -87,6 +88,35 @@ def stub_gcloud(
 
 
 SCAN = ["scan", "--project", "example-project"]
+
+
+def test_service_projection_only_requests_env_names_and_references():
+    fields = cloud_run.SERVICE_FORMAT.removeprefix("json(").removesuffix(")").split(",")
+    assert {f for f in fields if "containers" in f} == {
+        "spec.template.spec.containers[].env[].name",
+        "spec.template.spec.containers[].env[].valueFrom",
+    }
+    assert not re.search(r"\.value\b", cloud_run.SERVICE_FORMAT)
+
+
+def test_secret_names_across_containers_survive_an_unreadable_env_list(
+    monkeypatch, capsys
+):
+    app = service("web", **{"invoker-iam-disabled": "true"})
+    containers = [
+        {"env": [{"name": "DB_PASSWORD"}]},
+        {"env": {"unexpected": "synthetic-malformed-input"}},
+        {"env": [{"name": "APP_TOKEN"}, {"name": "DB_PASSWORD"}]},
+    ]
+    app["spec"] = {"template": {"spec": {"containers": containers}}}
+    stub_gcloud(monkeypatch, (0, [app], b""))
+    assert main([*SCAN, "--json"]) == 1
+    output = capsys.readouterr().out
+    assert "synthetic-malformed-input" not in output
+    secret, exposure = json.loads(output)["findings"]
+    assert exposure["rule"] == cloud_run.RULE
+    assert secret["evidence"]["variable_names"] == ["APP_TOKEN", "DB_PASSWORD"]
+    assert secret["evidence"]["variable_count"] == 2
 
 
 def test_scan_evaluates_service_settings(monkeypatch, capsys):
@@ -456,7 +486,8 @@ def test_service_context_uses_only_inventory(monkeypatch, capsys, account, defau
     commands = stub_gcloud(monkeypatch, (0, [app], b""))
     assert main([*SCAN, "--json"]) == 0
     out = capsys.readouterr().out
-    assert "private-fixture" not in out and "containers" not in commands[0][-3]
+    assert "private-fixture" not in out
+    assert f"--format={cloud_run.SERVICE_FORMAT}" in commands[0]
     assert len(commands) == 1
     context = json.loads(out)["findings"][0]["context"]
     assert context == {
@@ -792,6 +823,8 @@ def test_public_service_with_a_broad_role_gets_a_second_high_finding(
     assert report["checks"] == [
         cloud_run.RULE,
         cloud_run.IDENTITY_RULE,
+        cloud_run.PRIVATE_IDENTITY_RULE,
+        cloud_run.PLAIN_SECRET_RULE,
         iam.KEY_RULE,
         iam.ACCESS_RULE,
     ]
@@ -887,15 +920,14 @@ def test_unreadable_project_policy_keeps_findings_and_marks_coverage(
     )
 
 
-def test_app_scan_reads_no_project_policy_when_nothing_is_public(monkeypatch, capsys):
+def test_app_scan_reads_no_project_policy_when_service_is_missing(monkeypatch, capsys):
     # With no project policy to hand out, the stub fails if one is requested.
     stub_gcloud(
         monkeypatch,
-        (0, [service("private")], b""),
-        (0, {"bindings": []}, b""),
+        (0, [], b""),
         project_policy=None,
     )
-    assert main([*SCAN, "--service", "private", "--json"]) == 0
+    assert main([*SCAN, "--service", "private", "--json"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["findings"] == []
     assert report["coverage"]["project_policy_read"] is None
@@ -1016,7 +1048,7 @@ def test_app_scan_leaves_keys_out(monkeypatch, tmp_path, capsys):
     )
     assert main([*SCAN, "--service", "web", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["checks"] == [cloud_run.RULE, cloud_run.IDENTITY_RULE]
+    assert report["checks"] == list(cloud_run.RULES)
     assert report["coverage"]["service_accounts"] is None
     assert "intent_review" not in report
 

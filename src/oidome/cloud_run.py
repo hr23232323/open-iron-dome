@@ -11,7 +11,9 @@ from oidome.iam import BROAD_ROLES, ROLE_LIMIT
 # Each rule is one decision an owner can confirm on its own.
 RULE = "gcp.cloud-run.unrestricted-invoker"
 IDENTITY_RULE = "gcp.cloud-run.public-broad-identity"
-RULES = (RULE, IDENTITY_RULE)
+PRIVATE_IDENTITY_RULE = "gcp.cloud-run.broad-identity"
+PLAIN_SECRET_RULE = "gcp.cloud-run.plain-secret-env"
+RULES = (RULE, IDENTITY_RULE, PRIVATE_IDENTITY_RULE, PLAIN_SECRET_RULE)
 LOCATION = "cloud.googleapis.com/location"
 INGRESS = "run.googleapis.com/ingress"
 INVOKER_DISABLED = "run.googleapis.com/invoker-iam-disabled"
@@ -22,7 +24,7 @@ BROAD_NEXT_STEP = (
     "Run this service as a dedicated service account with only the roles it needs."
 )
 SERVICE_KEY = re.compile(
-    rf"(?:{re.escape(RULE)}|{re.escape(IDENTITY_RULE)})"
+    rf"(?:{'|'.join(map(re.escape, RULES))})"
     r":projects/[^/]+/locations/([^/]+)/services/([^/]+)"
 )
 SERVICE_FORMAT = (
@@ -30,10 +32,27 @@ SERVICE_FORMAT = (
     f'metadata.annotations."{INGRESS}",metadata.annotations."{INVOKER_DISABLED}",'
     f'metadata.annotations."{LAST_MODIFIER}",metadata.annotations."{URLS}",'
     "spec.template.spec.serviceAccountName,"
+    "spec.template.spec.containers[].env[].name,"
+    "spec.template.spec.containers[].env[].valueFrom,"
     "status.url,status.conditions[].type,status.conditions[].lastTransitionTime)"
 )
 NEXT_STEP = "Confirm that unrestricted ingress and public invocation are intended."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SECRET_WORDS = {
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "PRIVATE",
+}
+ENV_NAME_LIMIT = 20
+SECRET_NEXT_STEP = (
+    "Move these values to Secret Manager and reference them in the service template."
+)
 # Principals that make a grant public. allAuthenticatedUsers is any Google account.
 PUBLIC_AUDIENCES = {
     "allUsers": "anonymous",
@@ -86,16 +105,67 @@ def _public_grant(policy):
     return None
 
 
-def _service_context(service):
-    def read(*path):
-        value = service
-        for key in path:
-            if not isinstance(value, dict):
-                return None
-            value = value.get(key)
-        return value
+def _field(value, *path):
+    for key in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
 
-    conditions = read("status", "conditions")
+
+def _check_plain_secrets(result, resource, service):
+    """Inspect only env names and reference metadata in the latest template."""
+    names = set()
+    invalid = 0
+    containers = _field(service, "spec", "template", "spec", "containers")
+    if containers is None:
+        return
+    if not isinstance(containers, list):
+        result.error(resource, "Invalid container list in the service template.")
+        return
+    for container in containers:
+        variables = _field(container, "env")
+        if variables is None:
+            continue
+        if not isinstance(variables, list):
+            result.error(
+                resource, "Invalid environment variable list in the service template."
+            )
+            continue
+        for variable in variables:
+            name = _field(variable, "name")
+            if not isinstance(name, str) or not ENV_NAME.fullmatch(name):
+                invalid += 1
+                continue
+            if _field(variable, "valueFrom", "secretKeyRef") is not None:
+                continue
+            upper = name.upper()
+            words = upper.split("_")
+            if "PUBLIC" not in words and (
+                SECRET_WORDS.intersection(words)
+                or upper.endswith(("_DSN", "DATABASE_URL"))
+            ):
+                names.add(name)
+    if names:
+        result.findings.append(
+            {
+                "id": f"{PLAIN_SECRET_RULE}:{resource}",
+                "rule": PLAIN_SECRET_RULE,
+                "provider": "gcp",
+                "resource": resource,
+                "severity": "medium",
+                "evidence": {
+                    "variable_names": sorted(names)[:ENV_NAME_LIMIT],
+                    "variable_count": len(names),
+                    "invalid_names_dropped": invalid,
+                },
+                "next_step": SECRET_NEXT_STEP,
+            }
+        )
+
+
+def _service_context(service):
+    conditions = _field(service, "status", "conditions")
     ready_at = (
         next(
             (
@@ -110,7 +180,9 @@ def _service_context(service):
     )
     # A service has more than one run.app address. Callers may use any of them.
     try:
-        listed_urls = json.loads(read("metadata", "annotations", URLS) or "[]")
+        listed_urls = json.loads(
+            _field(service, "metadata", "annotations", URLS) or "[]"
+        )
     except (TypeError, ValueError):
         listed_urls = []
     if not isinstance(listed_urls, list):
@@ -118,17 +190,17 @@ def _service_context(service):
     urls = sorted(
         {
             url
-            for url in (read("status", "url"), *listed_urls)
+            for url in (_field(service, "status", "url"), *listed_urls)
             if isinstance(url, str) and RUN_URL.fullmatch(url)
         }
     )
-    account = read("spec", "template", "spec", "serviceAccountName")
+    account = _field(service, "spec", "template", "spec", "serviceAccountName")
     if not isinstance(account, str) or not account:
         account = None
     return {
         "urls": urls,
         "last_ready_transition_at": ready_at,
-        "last_modifier": read("metadata", "annotations", LAST_MODIFIER),
+        "last_modifier": _field(service, "metadata", "annotations", LAST_MODIFIER),
         "runtime_service_account": account,
         "uses_default_compute_account": (
             bool(
@@ -181,42 +253,38 @@ def _evidence(project, region, name, annotations):
     }
 
 
-def add_identity(result, roles):
-    """Say what each public service's runtime account can do to the project.
-
-    A public service running with a broad role gets a second finding, so the
-    owner can accept "this is public" without also accepting "this is Editor".
-    """
-    identity = []
-    for finding in result.findings:
-        if finding["rule"] != RULE:
-            continue
-        account = finding["context"]["runtime_service_account"]
+def add_identity(result, roles, identities):
+    """Match runtime accounts to the shared project policy after checking exposure."""
+    for resource, public, context in identities:
+        account = context["runtime_service_account"]
         held = iam.held_roles(roles, account)
-        finding["context"]["runtime_account_project_roles"] = (
-            None if held is None else held[:ROLE_LIMIT]
-        )
+        if public:
+            context["runtime_account_project_roles"] = (
+                None if held is None else held[:ROLE_LIMIT]
+            )
         broad = [role for role in BROAD_ROLES if held and role in held]
         if broad:
-            identity.append(
+            rule = IDENTITY_RULE if public else PRIVATE_IDENTITY_RULE
+            evidence = {"runtime_service_account": account, "broad_roles": broad}
+            if not public:
+                evidence["uses_default_compute_account"] = context[
+                    "uses_default_compute_account"
+                ]
+            result.findings.append(
                 {
-                    "id": f"{IDENTITY_RULE}:{finding['resource']}",
-                    "rule": IDENTITY_RULE,
+                    "id": f"{rule}:{resource}",
+                    "rule": rule,
                     "provider": "gcp",
-                    "resource": finding["resource"],
-                    "severity": "high",
-                    "evidence": {
-                        "runtime_service_account": account,
-                        "broad_roles": broad,
-                    },
+                    "resource": resource,
+                    "severity": "high" if public else "medium",
+                    "evidence": evidence,
                     "next_step": BROAD_NEXT_STEP,
                 }
             )
-    result.findings.extend(identity)
 
 
 def collect_services(result, progress, services_requested):
-    """Add a finding for each Cloud Run service that anyone can invoke."""
+    """Check templates and exposure, returning runtime identities for the IAM check."""
     project = result.project
     if progress:
         progress("Discovering Cloud Run services…")
@@ -233,7 +301,7 @@ def collect_services(result, progress, services_requested):
     except ReadError as exc:
         if exc.api_off_in != project:
             result.error(project, exc)
-            return
+            return []
         # Google deletes Cloud Run resources when the API is disabled, so a
         # project with the API off has no services. This is a complete answer.
         result.api_enabled = False
@@ -264,6 +332,7 @@ def collect_services(result, progress, services_requested):
     result.listed = len(services)
     if warned:
         result.error(project, "gcloud warned during discovery. Coverage is uncertain.")
+    identities = []
     for position, service in enumerate(services, start=1):
         if progress:
             progress(f"Checking Cloud Run service {position}/{result.listed}…")
@@ -272,11 +341,14 @@ def collect_services(result, progress, services_requested):
             metadata = service.get("metadata") if isinstance(service, dict) else None
             region, name = _service_id(metadata)
             resource = f"projects/{project}/locations/{region}/services/{name}"
+            _check_plain_secrets(result, resource, service)
             evidence = _evidence(project, region, name, metadata.get("annotations", {}))
         except ReadError as exc:
             result.error(resource, exc)
             continue
         result.checked += 1
+        context = _service_context(service)
+        identities.append((resource, bool(evidence), context))
         if evidence:
             finding_id = f"{RULE}:{resource}"
             result.findings.append(
@@ -286,8 +358,9 @@ def collect_services(result, progress, services_requested):
                     "provider": "gcp",
                     "resource": resource,
                     "severity": "info",
-                    "context": _service_context(service),
+                    "context": context,
                     "evidence": evidence,
                     "next_step": NEXT_STEP,
                 }
             )
+    return identities

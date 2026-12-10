@@ -39,10 +39,12 @@ For an app, list its Cloud Run services. A bare name matches across regions, and
 
 Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
 
-The scan runs four checks:
+The scan runs six checks.
 
 - **Public services.** Cloud Run services with unrestricted ingress that anyone, or any Google account, can invoke.
 - **What a public service could do.** Public services whose runtime account has a broad role on the project, such as Owner or Editor.
+- **Private service identity.** Private services whose runtime account holds a broad project role.
+- **Secrets in environment variables.** Secret-looking names set directly in the latest service template. The report lists variable names only.
 - **Keys.** User-managed service account keys, which are downloadable files that never have to be rotated.
 - **Broad access.** Every person, group and account that holds a broad role on the project: Owner, Editor, or a role that can change who has access.
 
@@ -69,12 +71,13 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | On-demand Cloud Run checks for selected services, a project or all visible projects | | | ✅ | |
 | Remember intentional exposures by finding ID | | | ✅ | |
 | Runtime identity: what a public Cloud Run service's account can do | | | ✅ | |
+| Broad runtime roles on private Cloud Run services | | | ✅ | |
+| Cloud Run secrets set as plain environment values | | | ✅ | |
 | Access: user-managed service account keys | | | ✅ | |
 | Access: accounts and people with broad project roles | | | ✅ | |
 | Request logs: review bursts of distinct HTTP 404 paths across local exports | | | ✅ | |
 | Request logs: requests for secret and admin files, and what the app answered | | | ✅ | |
 | Request logs: private history across runs | ○ | | | |
-| Cloud Run: secrets set as plain environment values | ○ | | | |
 | Exposure: public Storage buckets | ○ | | | |
 | Changes: who added a key, grant or public setting | ○ | | | |
 | **Your code** | | | | |

@@ -165,13 +165,137 @@ def test_a_service_made_public_adds_its_exposure_finding(tmp_path):
     assert changed(before, after) == ({shop.exposure_id("worker")}, set())
 
 
-def test_a_service_made_private_drops_its_exposure_and_identity_findings(tmp_path):
+def test_a_service_made_private_still_has_a_broad_identity(tmp_path):
     cloud, shop, _ = small_app(tmp_path)
     before = cloud.scan(*SCAN_SHOP)
     shop.make_private("web")
     after = cloud.scan(*SCAN_SHOP)
     gone = {shop.exposure_id("web"), shop.identity_id("web")}
-    assert changed(before, after) == (set(), gone)
+    assert changed(before, after) == ({shop.private_identity_id("web")}, gone)
+
+
+@pytest.mark.parametrize("app_scan", [False, True])
+def test_worker_env_and_identity_survive_independent_policy_failures(
+    tmp_path, app_scan
+):
+    cloud = FakeCloud(tmp_path)
+    shop = cloud.project("demo-shop")
+    planted = "synthetic-value-must-never-appear"
+    reference = {"secretKeyRef": {"name": "fixture", "key": "latest"}}
+    shop.service(
+        "worker",
+        env=[
+            {"name": "STRIPE_SECRET_KEY", "value": planted},
+            {"name": "NEXT_PUBLIC_API_KEY", "value": planted},
+            {"name": "PORT", "value": "8080"},
+            {"name": "DB_PASSWORD", "valueFrom": reference},
+        ],
+    )
+    shop.service(
+        "web", public=True, env=[{"name": "STRIPE_SECRET_KEY", "valueFrom": reference}]
+    )
+    shop.grant("roles/editor", f"serviceAccount:{shop.default_compute_account}")
+    args = ["--project", shop.id]
+    if app_scan:
+        args.extend(["--service", "worker"])
+    resource = "projects/demo-shop/locations/us-central1/services/worker"
+    plain = f"gcp.cloud-run.plain-secret-env:{resource}"
+    identity = shop.private_identity_id("worker")
+    cloud.record_intent(plain)
+    cloud.record_intent(identity)
+    scan = cloud.scan(*args, "--json")
+    assert scan.exit_code == 0 and scan.report["coverage"]["project_policy_read"]
+    findings = {f["id"]: f for f in scan.findings}
+    assert {f["id"] for f in scan.findings if f["intentional"]} == {identity, plain}
+    assert "intent_review" not in scan.report
+    assert scan.severities[plain] == scan.severities[identity] == "medium"
+    assert findings[plain]["evidence"]["variable_names"] == ["STRIPE_SECRET_KEY"]
+    assert findings[identity]["evidence"]["uses_default_compute_account"]
+    if app_scan:
+        assert scan.finding_ids == {plain, identity}
+    else:
+        assert scan.severities[shop.identity_id("web")] == "high"
+        assert shop.private_identity_id("web") not in findings
+        assert [
+            f["id"]
+            for f in scan.findings
+            if f["rule"] == "gcp.cloud-run.plain-secret-env"
+        ] == [plain]
+
+    saved = cloud.scan(*args, "--json-file", "scan.json")
+    assert saved.exit_code == 0
+    assert "worker" in saved.stdout and "STRIPE_SECRET_KEY" in saved.stdout
+    assert planted not in scan.stdout + scan.stderr + saved.stdout + saved.stderr
+    assert planted not in (cloud.workdir / "scan.json").read_text()
+
+    shop.deny("projects get-iam-policy")
+    partial = cloud.scan(*args, "--json")
+    assert partial.exit_code == 1
+    assert partial.report["coverage"]["project_policy_read"] is False
+    assert partial.report["coverage"]["status"] == "incomplete"
+    assert plain in partial.finding_ids and identity not in partial.finding_ids
+    if not app_scan:
+        assert shop.exposure_id("web") in partial.finding_ids
+    cloud.faults.clear()
+    shop.deny("run services get-iam-policy", "worker")
+    partial = cloud.scan(*args, "--json")
+    assert partial.exit_code == 1 and partial.report["coverage"]["project_policy_read"]
+    assert plain in partial.finding_ids and identity not in partial.finding_ids
+
+
+def test_plain_secret_names_are_validated_and_capped(tmp_path):
+    cloud = FakeCloud(tmp_path)
+    shop = cloud.project("demo-shop")
+    names = [
+        "AWS_CREDENTIAL",
+        "APP_CREDENTIALS",
+        "DB_PASSWD",
+        "PRIVATE_PEM",
+        "APP_DSN",
+        "DATABASE_URL",
+    ]
+    names += [f"SVC_{i}_TOKEN" for i in range(19)]
+    others = ["TOKENIZER", "PUBLIC_KEY", "DSN_HOST", "IGNORE ME_KEY", "BAD-SECRET"]
+    shop.service("worker", env=[{"name": n} for n in names + others])
+    scan = cloud.scan(*SCAN_SHOP)
+    [finding] = scan.findings
+    assert finding["evidence"] == {
+        "variable_names": sorted(names)[:20],
+        "variable_count": 25,
+        "invalid_names_dropped": 2,
+    }
+    for name in others:
+        assert name not in scan.stdout + scan.stderr
+
+
+def test_moving_env_to_secret_manager_resolves_only_its_finding(tmp_path):
+    cloud = FakeCloud(tmp_path)
+    shop = cloud.project("demo-shop")
+    variable = {"name": "STRIPE_SECRET_KEY", "value": "synthetic"}
+    shop.service("worker", env=[variable])
+    shop.grant("roles/editor", f"serviceAccount:{shop.default_compute_account}")
+    before = cloud.scan(*SCAN_SHOP, "--json-file", "before.json")
+    (secret,) = [
+        f for f in before.findings if f["rule"] == "gcp.cloud-run.plain-secret-env"
+    ]
+    rules = {secret["rule"], "gcp.cloud-run.broad-identity"}
+    new_ids = {secret["id"], shop.private_identity_id("worker")}
+    legacy = before.report.copy()
+    legacy["checks"] = [r for r in legacy["checks"] if r not in rules]
+    legacy["findings"] = [f for f in legacy["findings"] if f["rule"] not in rules]
+    (cloud.workdir / "legacy.json").write_text(json.dumps(legacy))
+    _, added = cloud.diff("legacy.json", "before.json")
+    assert {f["id"] for f in added["new_findings"] if f["first_observed"]} == new_ids
+    _, unseen = cloud.diff("before.json", "legacy.json")
+    assert {f["id"] for f in unseen["not_verified"]} == new_ids
+    assert not unseen["resolved_findings"]
+
+    variable.pop("value")
+    variable["valueFrom"] = {"secretKeyRef": {"name": "fixture", "key": "latest"}}
+    assert cloud.scan(*SCAN_SHOP, "--json-file", "after.json").exit_code == 0
+    code, delta = cloud.diff("before.json", "after.json")
+    assert code == 0 and not delta["new_findings"]
+    assert [f["id"] for f in delta["resolved_findings"]] == [secret["id"]]
 
 
 def test_a_new_key_adds_its_finding(tmp_path):
@@ -379,6 +503,7 @@ def test_two_scans_a_week_apart_say_exactly_what_changed(tmp_path):
     exit_code, result = cloud.diff("monday.json", "friday.json")
     assert exit_code == 0 and result["conclusive"]
     assert {item["id"] for item in result["new_findings"]} == {
+        shop.private_identity_id("api"),
         shop.key_id(new_key),
         shop.access_id("roles/owner", "user:grace@example.test"),
     }

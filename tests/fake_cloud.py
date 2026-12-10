@@ -130,7 +130,9 @@ class Project:
 
     # Cloud Run services
 
-    def service(self, name, public=False, account=None, region=REGION, ingress="all"):
+    def service(
+        self, name, public=False, account=None, region=REGION, ingress="all", env=()
+    ):
         self.data["services"].append(
             {
                 "name": name,
@@ -138,6 +140,7 @@ class Project:
                 "account": account or self.default_compute_account,
                 "ingress": ingress,
                 "bindings": [],
+                "env": list(env),
             }
         )
         if public:
@@ -215,6 +218,10 @@ class Project:
     def identity_id(self, name, region=REGION):
         resource = f"projects/{self.id}/locations/{region}/services/{name}"
         return f"gcp.cloud-run.public-broad-identity:{resource}"
+
+    def private_identity_id(self, name, region=REGION):
+        resource = f"projects/{self.id}/locations/{region}/services/{name}"
+        return f"gcp.cloud-run.broad-identity:{resource}"
 
     def key_id(self, key):
         account = f"projects/{self.id}/serviceAccounts/{key['account']}"

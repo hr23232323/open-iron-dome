@@ -238,6 +238,22 @@ def _print_keys(findings, color):
     _print_table(headers, rows, [""] * len(rows), color)
 
 
+def _print_plain_secrets(findings, color):
+    rows = []
+    for finding in findings:
+        evidence = finding["evidence"]
+        names = evidence["variable_names"]
+        label = ", ".join(names)
+        if omitted := evidence["variable_count"] - len(names):
+            label += f" (+{omitted} more)"
+        if invalid := evidence["invalid_names_dropped"]:
+            label += f" ({invalid} invalid names dropped)"
+        rows.append((*_place(finding), label, _review(finding)))
+    _print_table(
+        ("Service", "Region", "Variables", "Review"), rows, [""] * len(rows), color
+    )
+
+
 def _member_label(member):
     kind, _, name = member.partition(":")
     if kind == "serviceAccount":
@@ -358,7 +374,7 @@ def _print_report(report, hint=True, access=True):
         print("Requested services: " + ", ".join(requested))
     findings = report["findings"]
     exposure = [item for item in findings if item["rule"] == cloud_run.RULE]
-    identity = [item for item in findings if item["rule"] == cloud_run.IDENTITY_RULE]
+    secrets = [item for item in findings if item["rule"] == cloud_run.PLAIN_SECRET_RULE]
     keys = [item for item in findings if item["rule"] == iam.KEY_RULE]
     members = [item for item in findings if item["rule"] == iam.ACCESS_RULE]
     if exposure:
@@ -378,11 +394,20 @@ def _print_report(report, hint=True, access=True):
         )
     else:
         print("No services could be checked.")
-    if identity:
-        noun = "service" if len(identity) == 1 else "services"
-        print(f"\nBroad project access on {len(identity)} public {noun}")
-        print("Whoever takes over one of these can change most of the project.\n")
-        _print_identity(identity, color)
+    for rule, audience in (
+        (cloud_run.IDENTITY_RULE, "public"),
+        (cloud_run.PRIVATE_IDENTITY_RULE, "private"),
+    ):
+        identity = [item for item in findings if item["rule"] == rule]
+        if identity:
+            noun = "service" if len(identity) == 1 else "services"
+            print(f"\nBroad project access on {len(identity)} {audience} {noun}")
+            print("Whoever takes over one of these can change most of the project.\n")
+            _print_identity(identity, color)
+    if secrets:
+        print("\nPossible secrets in plain environment variables")
+        print(cloud_run.SECRET_NEXT_STEP + "\n")
+        _print_plain_secrets(secrets, color)
     if keys:
         holders = len({item["evidence"]["service_account"] for item in keys})
         noun = "service account" if holders == 1 else "service accounts"
@@ -611,6 +636,8 @@ DIFF_ROW_LIMIT = 50
 DIFF_CHECKS = {
     cloud_run.RULE: "public service",
     cloud_run.IDENTITY_RULE: "public with broad role",
+    cloud_run.PRIVATE_IDENTITY_RULE: "private with broad role",
+    cloud_run.PLAIN_SECRET_RULE: "plain secret variable",
     iam.KEY_RULE: "user-managed key",
     iam.ACCESS_RULE: "broad role",
 }
