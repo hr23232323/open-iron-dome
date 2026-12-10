@@ -39,7 +39,7 @@ Stateful log history waits for a live pilot of the stateless rules. Whether netw
 - Services without findings are counted but not named.
 - A literal secret in the latest template can be exposed to project viewers. Detection by variable name misses secrets with ordinary names.
 - Only the latest template is read. A revision that still serves traffic can carry an older literal secret.
-- The scan asks gcloud for variable names and `valueFrom` only, never values. The fake gcloud does not apply `--format`, so the shape of that nested projection is unverified until a real read-only run.
+- The scan asks gcloud for variable names and `valueFrom` only, never values. A read-only run on a real project on 2026-12-09 confirmed that the nested projection returns variable names and no `value` fields.
 - Whether the app has its own login is not checked.
 
 ### 2. Cloud Run runtime identity
@@ -163,7 +163,7 @@ Give the factory a minimal synthetic replay of each confirmed miss or false aler
 
 ### Request and application logs
 
-A 404 burst alone misses isolated requests for secret and admin files. The CLI now groups requests to eight known path patterns by response class, showing at most 12 groups with successes first. Other filenames fall outside this rule. Even a 2xx needs verification because the app may have returned its index page. Incomplete exports leave a missing success unverified. Only the Spring actuator endpoints that expose configuration or memory (`env`, `heapdump`, `configprops`, `threaddump`) count, because `/actuator/health` is meant to answer. A sensitive request whose address is unusable, such as the shared `0.0.0.0` from Private Google Access, still counts but adds no distinct source. Other rows with such an address stay usable.
+A 404 burst alone misses isolated requests for secret and admin files. The CLI now groups requests to eight known path patterns by response class, showing at most 12 groups with successes first. Other filenames fall outside this rule. Even a 2xx needs verification because the app may have returned its index page. Incomplete exports leave a missing success unverified. On a real service the skill's all-status collection passed the 2,000-row limit in every two-hour window of a day, so a busy service is never fully reviewed this way. Next: collect only 404s and requests that match the sensitive patterns, so ordinary traffic does not count against the limit. Only the Spring actuator endpoints that expose configuration or memory (`env`, `heapdump`, `configprops`, `threaddump`) count, because `/actuator/health` is meant to answer. A sensitive request whose address is unusable, such as the shared `0.0.0.0` from Private Google Access, still counts but adds no distinct source. Other rows with such an address stay usable.
 
 In an embedded Python agent, the standard URL parser's shared cache retained a synthetic request URL after review. The log rule now calls the uncached parser, and a regression test checks the host application's cache before and after review.
 
