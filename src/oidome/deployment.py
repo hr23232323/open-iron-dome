@@ -245,53 +245,177 @@ def audit_events(data, service):
     ]
 
 
-def connectivity(data, service):
-    data = obj(data)
-    details = obj(data.get("reachabilityDetails"))
+REGIONAL = rf"regions/{IDENT}"
+COMPUTE_SCOPE = rf"projects/{IDENT}/(?:{REGIONAL}|global)"
+HOP_LIMIT = 20
+# The field names and resource forms are from Connectivity Tests v1 Step.
+FIREWALL_HOP = (
+    "firewall",
+    {
+        "uri": rf"projects/{IDENT}/global/firewalls/{IDENT}",
+        "policyUri": rf"(?:{COMPUTE_SCOPE}|locations/global)/firewallPolicies/{IDENT}",
+    },
+)
+LEGACY_BALANCER_HOP = (
+    "loadBalancer",
+    {
+        "backendUri": (
+            rf"(?:{COMPUTE_SCOPE}/backendServices|projects/{IDENT}/(?:{REGIONAL}"
+            rf"/targetPools|zones/{IDENT}/targetInstances))/{IDENT}"
+        )
+    },
+)
+HOP_FIELDS = {
+    "APPLY_INGRESS_FIREWALL_RULE": FIREWALL_HOP,
+    "APPLY_EGRESS_FIREWALL_RULE": FIREWALL_HOP,
+    "APPLY_FORWARDING_RULE": (
+        "forwardingRule",
+        {"uri": rf"{COMPUTE_SCOPE}/forwardingRules/{IDENT}"},
+    ),
+    "ANALYZE_LOAD_BALANCER_BACKEND": (
+        "loadBalancerBackendInfo",
+        {
+            "backendServiceUri": rf"{COMPUTE_SCOPE}/backendServices/{IDENT}",
+            "networkEndpointGroupUri": (
+                rf"projects/{IDENT}/(?:{REGIONAL}|zones/{IDENT}|global)"
+                rf"/networkEndpointGroups/{IDENT}"
+            ),
+            "backendBucketUri": rf"projects/{IDENT}/global/backendBuckets/{IDENT}",
+        },
+    ),
+    "ARRIVE_AT_INTERNAL_LOAD_BALANCER": LEGACY_BALANCER_HOP,
+    "ARRIVE_AT_EXTERNAL_LOAD_BALANCER": LEGACY_BALANCER_HOP,
+}
+
+
+def neg_uri(data, service):
+    group = obj(data)
+    _, project, _, region, _, name = service.split("/")
+    link = group.get("selfLink")
+    if isinstance(link, str):
+        for base in (
+            "https://www.googleapis.com/compute/v1/",
+            "https://compute.googleapis.com/compute/v1/",
+        ):
+            link = link.removeprefix(base)
+    cloud_run = obj(group.get("cloudRun"))
+    if (
+        group.get("networkEndpointType") != "SERVERLESS"
+        or cloud_run.get("service") != name
+        or cloud_run.get("urlMask")
+        or not token(
+            link,
+            rf"projects/{re.escape(project)}/regions/{re.escape(region)}/networkEndpointGroups/{IDENT}",
+        )
+        or link.rsplit("/", 1)[-1] != group.get("name")
+    ):
+        raise Gap(
+            "The endpoint group does not directly identify this regional service."
+        )
+    return link
+
+
+def _path_hops(steps):
+    hops = []
+    omitted = unverified = 0
+    for step in steps:
+        state = step.get("state")
+        if state == "VIEWER_PERMISSION_MISSING":
+            unverified += 1
+            continue
+        spec = HOP_FIELDS.get(state) if isinstance(state, str) else None
+        if spec is None:
+            continue
+        field, identifiers = spec
+        detail = step.get(field)
+        if not isinstance(detail, dict):
+            unverified += 1
+            continue
+        # Implied VPC firewalls have no resource URI.
+        if (
+            field == "firewall"
+            and detail.get("firewallRuleType") == "IMPLIED_VPC_FIREWALL_RULE"
+        ):
+            hop = {"state": state, "rule_type": "implied"}
+        else:
+            hop = {"state": state}
+            malformed = False
+            for key, pattern in identifiers.items():
+                value = detail.get(key)
+                if value in (None, ""):
+                    continue
+                if token(value, pattern):
+                    hop[key] = value
+                else:
+                    malformed = True
+            if malformed or len(hop) == 1:
+                unverified += 1
+            if len(hop) == 1:
+                continue
+        if len(hops) < HOP_LIMIT:
+            hops.append(hop)
+        else:
+            omitted += 1
+    return hops, omitted, unverified
+
+
+def _trace_endpoint(trace):
+    endpoint = obj(trace.get("endpointInfo"))
+    addresses = {}
+    for key, field in (("sourceIp", "source_ip"), ("destinationIp", "destination_ip")):
+        ip = endpoint.get(key)
+        if not isinstance(ip, str) or "%" in ip:
+            raise Gap("A matching trace lacks endpoint addresses.")
+        try:
+            addresses[field] = str(ipaddress.ip_address(ip))
+        except ValueError:
+            raise Gap("A matching trace has an invalid endpoint address.") from None
+    port, protocol = endpoint.get("destinationPort"), endpoint.get("protocol")
+    if type(port) is not int or not 0 < port <= 65535 or protocol not in ("TCP", "UDP"):
+        raise Gap("A matching trace lacks a TCP or UDP destination port.")
+    return {**addresses, "port": port, "protocol": protocol}
+
+
+def connectivity(data, service, neg=None):
+    details = obj(obj(data).get("reachabilityDetails"))
     result = details.get("result")
     if result not in ("REACHABLE", "UNREACHABLE"):
         raise Gap("The test has an inconclusive configuration analysis.")
-    paths = set()
-    for trace in rows(details.get("traces")):
+    paths = []
+    for trace_index, trace in enumerate(rows(details.get("traces"))):
         trace = obj(trace)
-        for step in rows(trace.get("steps")):
+        steps = rows(trace.get("steps"))
+        for index, step in enumerate(steps):
             step = obj(step)
-            if step.get("state") != "ARRIVE_AT_CLOUD_RUN_REVISION":
+            state = step.get("state")
+            if state == "ARRIVE_AT_CLOUD_RUN_REVISION":
+                if obj(step.get("cloudRunRevision")).get("serviceUri") != service:
+                    continue
+            elif state == "DELIVER" and neg is not None:
+                delivery = obj(step.get("deliver"))
+                if (
+                    delivery.get("target") != "SERVERLESS_NEG"
+                    or delivery.get("resourceUri") != neg
+                ):
+                    continue
+            else:
                 continue
-            if obj(step.get("cloudRunRevision")).get("serviceUri") != service:
-                continue
-            endpoint = obj(trace.get("endpointInfo"))
-            addresses = []
-            for key in ("sourceIp", "destinationIp"):
-                ip = endpoint.get(key)
-                if not isinstance(ip, str) or "%" in ip:
-                    raise Gap("A matching trace lacks endpoint addresses.")
-                try:
-                    addresses.append(str(ipaddress.ip_address(ip)))
-                except ValueError:
-                    raise Gap(
-                        "A matching trace has an invalid endpoint address."
-                    ) from None
-            port, protocol = endpoint.get("destinationPort"), endpoint.get("protocol")
-            if (
-                type(port) is not int
-                or not 0 < port <= 65535
-                or protocol not in ("TCP", "UDP")
-            ):
-                raise Gap("A matching trace lacks a TCP or UDP destination port.")
-            paths.add((*addresses, port, protocol))
+            hops, omitted, unverified = _path_hops(steps[:index])
+            path = {
+                **_trace_endpoint(trace),
+                "test_overall_configuration_result": result,
+                "trace_index": trace_index,
+                "modeled_hops": hops,
+                "hops_omitted": omitted,
+                "hops_unverified": unverified,
+            }
+            if state == "DELIVER":
+                path["serverless_neg"] = neg
+            paths.append(path)
+            break
     if not paths:
         raise Gap("No supplied trace identifies arrival at this service.")
-    return [
-        {
-            "source_ip": source,
-            "destination_ip": ip,
-            "port": port,
-            "protocol": protocol,
-            "test_overall_configuration_result": result,
-        }
-        for source, ip, port, protocol in sorted(paths)
-    ]
+    return paths
 
 
 def dns_records(data, ips):
@@ -387,6 +511,10 @@ def add_parser(commands):
         ("service", "Cloud Run v2 service"),
         ("revisions", "Cloud Run v2 revision list"),
         ("connectivity", "Google Cloud Connectivity Test"),
+        (
+            "neg",
+            "Regional Compute serverless network endpoint group for a traced delivery",
+        ),
         ("dns", "Cloud DNS record sets for addresses in a connectivity test"),
         ("exposure", "OIDome cloud scan with public audience evidence"),
         ("iam", "Cloud Asset searchAllIamPolicies results"),
@@ -439,7 +567,9 @@ def analyze(args):
     identities = {
         target["identity"] for target in active.values() if target["identity"]
     }
+    neg = None
     for kind in (
+        "neg",
         "connectivity",
         "dns",
         "exposure",
@@ -458,8 +588,13 @@ def analyze(args):
                 raise Gap("Service scope is unknown.")
             data = load(path)
             digest = None
-            if kind == "connectivity":
-                result = connectivity(data, report["service"])
+            if kind == "neg":
+                if args.connectivity is None:
+                    raise Gap("A connectivity test is required for this join.")
+                neg = neg_uri(data, report["service"])
+                result = [{"serverless_neg": neg}]
+            elif kind == "connectivity":
+                result = connectivity(data, report["service"], neg)
             elif kind == "dns":
                 if coverage["connectivity"] != "reviewed":
                     raise Gap("A reviewed connectivity test is required for this join.")
@@ -487,6 +622,10 @@ def analyze(args):
                     digests - {digest}
                 )
             coverage[kind] = "reviewed"
+            if kind == "connectivity" and any(
+                path["hops_unverified"] or path["hops_omitted"] for path in result
+            ):
+                raise Gap("Some modeled hop identifiers were omitted or unverified.")
             if len(result) > OUTPUT_LIMIT:
                 raise Gap("Additional evidence rows omitted from this report.")
         except Gap as exc:
