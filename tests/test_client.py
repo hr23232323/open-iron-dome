@@ -246,3 +246,89 @@ def test_excessive_template_comparisons_are_unverified(tmp_path, capsys, monkeyp
     assert report["coverage"]["har"]["gaps"] == ["template_comparison_limit"]
     assert report["unverified_requests"] == 1
     assert report["unmatched"] == []
+
+
+def test_missing_scoped_evidence_never_means_quiet(tmp_path, capsys):
+    log = write(
+        tmp_path / "log",
+        [
+            {"logName": "projects/other/logs/run.googleapis.com%2Frequests"},
+            {"bad": "record"},
+            {
+                "logName": "projects/demo-shop/logs/run.googleapis.com%2Frequests",
+                "resource": {
+                    "type": "cloud_run_revision",
+                    "labels": {
+                        "location": "us-central1",
+                        "service_name": "web",
+                        "project_id": "demo-shop",
+                    },
+                },
+                "httpRequest": {
+                    "requestUrl": "https://api.example.test/private",
+                    "status": True,
+                },
+            },
+        ],
+    )
+    doc = write(tmp_path / "spec", spec({}))
+    report = invoke(
+        capsys,
+        "--request-log",
+        log,
+        "--project",
+        "demo-shop",
+        "--service",
+        "us-central1/web",
+        "--api-base",
+        "https://api.example.test",
+        "--openapi",
+        doc,
+        code=1,
+    )
+    coverage = report["coverage"]["request_log"]
+    assert coverage["outside_scope_rows"] == coverage["unclassified_rows"] == 1
+    assert coverage["scoped_request_rows"] == coverage["unusable_scoped_rows"] == 1
+    assert coverage["api_base_rows"] == 0
+    assert "empty_api_sample" in coverage["gaps"]
+    assert report["log_matched"] == report["log_unmatched"] == []
+
+
+def test_log_export_checks_only_bound_rows(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(client, "MAX_ENTRIES", 1)
+    log = write(tmp_path / "log", [{"logName": "projects/other/logs/foo"}] * 2)
+    doc = write(tmp_path / "spec", spec({}))
+    report = invoke(
+        capsys,
+        "--request-log",
+        log,
+        "--project",
+        "demo-shop",
+        "--service",
+        "us-central1/web",
+        "--api-base",
+        "https://api.example.test",
+        "--openapi",
+        doc,
+        code=1,
+    )
+    coverage = report["coverage"]["request_log"]
+    assert coverage["entries_checked"] == 1
+    assert "entry_limit" in coverage["gaps"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--request-log", "file", "--project", "demo-shop"],
+        ["--request-log", "file", "--project", "demo-shop", "--service", "web"],
+        ["--request-log", "file", "--service", "region/web"],
+        ["--request-log", "file", "--service", "region/web", "--project", "not/valid"],
+        ["--request-log", "file", "--service", "region/web", "--project", "demo-shop"],
+        ["--project", "demo-shop", "--openapi", "file"],
+    ],
+)
+def test_log_comparison_requires_unambiguous_scope(options):
+    parser = argparse.ArgumentParser()
+    client.add_parser(parser.add_subparsers())
+    assert client.run(parser.parse_args(["client", *options])) == 2

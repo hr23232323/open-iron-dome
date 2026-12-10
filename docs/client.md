@@ -23,3 +23,16 @@ Each input is limited to 4 MiB. A run accepts up to 16 bundles, examines 2,000 l
 OpenAPI path comparison follows exact paths before whole-segment templates and applies operation-level security overrides to the document default. Ambiguous templates and incomplete inventories leave unmatched requests unverified. [OpenAPI path matching and security requirements](https://spec.openapis.org/oas/v3.1.1.html)
 
 Use `--previous-bundle` with the full comparable set of shipped bundles to list origins newly mentioned in current files. This comparison uses literal references independently of the browser-session comparison. The 16-file bundle limit applies across both releases.
+
+### First-party request logs
+
+Compare a local Cloud Run request-log JSON array to the published API for one service.
+
+```sh
+oidome client --request-log requests.json --project demo-shop --service us-central1/web \
+  --api-base https://api.example.test/v1 --openapi published.json --json
+```
+
+Supply up to 4 MiB and 2,000 rows. The scanner binds each row to the request log name, resource type, project, region and service before using its HTTP method, URL and response status. Coverage counts foreign and unclassifiable rows and reports how many usable scoped requests fall outside the selected API base. A service may receive traffic under more than one origin; choose the base for the contract under review. An empty sample for the selected service and API base makes the comparison incomplete.
+
+Log matches are grouped by published path item, method and recorded HTTP status. Log rows missing from the published contract are identified by one-based entry number, method and status. HAR matches remain separate. The response code records what the front end answered. Fallback pages, redirects and authentication gates can all answer a path with no application handler. Query strings, concrete request paths, addresses and request bodies stay out of the report.

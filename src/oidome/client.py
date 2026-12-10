@@ -7,8 +7,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from oidome import local_artifact
-from oidome.cloud_run import SECRET_WORDS
+from oidome import local_artifact, request_logs
+from oidome.cloud_run import IDENTIFIER, SECRET_WORDS
 
 FILE_BYTES = 4 * 1024 * 1024
 MAX_ENTRIES = 2000
@@ -31,6 +31,13 @@ def add_parser(commands):
         "client", help="Review local browser and API evidence."
     )
     parser.add_argument("--har", type=Path, help="Browser HTTP archive (HAR JSON).")
+    parser.add_argument(
+        "--request-log", type=Path, help="Local Cloud Run request-log JSON array."
+    )
+    parser.add_argument("--project", help="Project ID for the request log.")
+    parser.add_argument(
+        "--service", metavar="REGION/NAME", help="Service for the request log."
+    )
     parser.add_argument("--previous-har", type=Path, help="Earlier session to compare.")
     parser.add_argument(
         "--bundle",
@@ -54,7 +61,8 @@ def add_parser(commands):
         "--server-openapi", type=Path, help="Server-generated document."
     )
     parser.add_argument(
-        "--api-base", help="Exact API base URL for matching HAR requests."
+        "--api-base",
+        help="Exact API base URL for matching browser or service requests.",
     )
     parser.add_argument("--json", action="store_true", help="Emit the review as JSON.")
 
@@ -219,6 +227,53 @@ def _spec(data, coverage):
     return paths
 
 
+def _method(value):
+    if (
+        not isinstance(value, str)
+        or not value.isupper()
+        or value.lower() not in METHODS
+    ):
+        raise ValueError
+    return value.lower()
+
+
+def _service_requests(data, coverage, scope):
+    if not isinstance(data, list):
+        raise ValueError
+    if len(data) > MAX_ENTRIES:
+        _issue(coverage, "entry_limit")
+    coverage.update(
+        entries_checked=min(MAX_ENTRIES, len(data)),
+        scoped_request_rows=0,
+        outside_scope_rows=0,
+        unclassified_rows=0,
+        unusable_scoped_rows=0,
+    )
+    rows = []
+    for row, event in enumerate(data[:MAX_ENTRIES], 1):
+        try:
+            in_scope = request_logs._in_scope(event, *scope)
+        except (TypeError, ValueError, KeyError):
+            coverage["unclassified_rows"] += 1
+            _issue(coverage, "unclassified_request")
+            continue
+        if not in_scope:
+            coverage["outside_scope_rows"] += 1
+            continue
+        coverage["scoped_request_rows"] += 1
+        try:
+            http = event["httpRequest"]
+            status = http["status"]
+            if type(status) is not int or not 100 <= status <= 599:
+                raise ValueError
+            origin, path = _url(http["requestUrl"])
+            rows.append((row, origin, path, _method(http["requestMethod"]), status))
+        except (TypeError, ValueError, KeyError):
+            coverage["unusable_scoped_rows"] += 1
+            _issue(coverage, "unusable_request")
+    return rows
+
+
 def _har(data, coverage):
     entries = data["log"]["entries"]
     if not isinstance(entries, list):
@@ -233,14 +288,7 @@ def _har(data, coverage):
             if isinstance(url, str) and url.startswith(("data:", "blob:", "about:")):
                 continue
             origin, path = _url(url)
-            method = req["method"]
-            if (
-                not isinstance(method, str)
-                or not method.isupper()
-                or method.lower() not in METHODS
-            ):
-                raise ValueError
-            rows.append((row, origin, path, method.lower()))
+            rows.append((row, origin, path, _method(req["method"]), None))
         except (AttributeError, KeyError, TypeError, ValueError):
             _issue(coverage, "unusable_request")
     coverage["http_requests"] = len(rows)
@@ -248,7 +296,7 @@ def _har(data, coverage):
     return rows
 
 
-def _inventory(paths, rows, base, coverage, supported):
+def _inventory(paths, rows, base, coverage, supported, *, service_log=False):
     by_length = defaultdict(list)
     for shape in paths:
         if None in shape:
@@ -257,9 +305,11 @@ def _inventory(paths, rows, base, coverage, supported):
     matched = Counter()
     unchecked = 0
     remaining = MAX_TEMPLATE_SEGMENTS
-    for row, origin, path, method in rows:
+    in_base = 0
+    for row, origin, path, method, status in rows:
         if origin != base[0] or not (path == base[1] or path.startswith(base[1] + "/")):
             continue
+        in_base += 1
         relative = path[len(base[1]) :] or "/"
         segments = tuple(relative.split("/"))
         shape = segments
@@ -286,18 +336,33 @@ def _inventory(paths, rows, base, coverage, supported):
             if candidates:
                 shape = candidates[0]
         if method in paths.get(shape, {}):
-            matched[paths[shape][method][0], method.upper()] += 1
+            matched[paths[shape][method][0], method.upper(), status] += 1
         elif supported:
-            unmatched.append({"har_entry": row, "method": method.upper()})
+            if service_log:
+                unmatched.append(
+                    {"log_entry": row, "method": method.upper(), "status": status}
+                )
+            else:
+                unmatched.append({"har_entry": row, "method": method.upper()})
         else:
             unchecked += 1
+    prefix = ""
+    if service_log:
+        prefix = "log_"
+        coverage["outside_api_base_rows"] = len(rows) - in_base
+        coverage["api_base_rows"] = in_base
+        if not in_base:
+            _issue(coverage, "empty_api_sample")
+    match_rows = []
+    for (row, method, status), count in sorted(matched.items()):
+        match = {"path_item": row, "method": method, "requests": count}
+        if service_log:
+            match["status"] = status
+        match_rows.append(match)
     return {
-        "matched": [
-            {"path_item": row, "method": method, "requests": count}
-            for (row, method), count in sorted(matched.items())
-        ],
-        "unmatched": unmatched,
-        "unverified_requests": unchecked,
+        prefix + "matched": match_rows,
+        prefix + "unmatched": unmatched,
+        prefix + "unverified_requests": unchecked,
     }
 
 
@@ -325,6 +390,11 @@ def _compare(current, other, old, current_complete):
 def _print_review(report):
     state = "complete" if report["complete"] else "incomplete"
     print(f"Client artifact review — {state}")
+    if scope := report.get("request_log_scope"):
+        print(
+            f"Service log scope — {scope['project']} / "
+            f"{scope['region']}/{scope['service']}"
+        )
     for source, coverage in report["coverage"].items():
         details = [
             f"{value} {key.replace('_', ' ')}"
@@ -358,6 +428,18 @@ def _print_review(report):
         )
     if unchecked := report.get("unverified_requests"):
         print(f"{unchecked} request(s) could not be matched conclusively.")
+    for row in report.get("log_matched", []):
+        print(
+            f"Service logged HTTP {row['status']} for {row['requests']} request(s) "
+            f"matching published {row['method']} path item {row['path_item']}."
+        )
+    for row in report.get("log_unmatched", []):
+        print(
+            f"Check service log entry {row['log_entry']} — HTTP {row['status']} "
+            f"with no matching published {row['method']} operation."
+        )
+    if unchecked := report.get("log_unverified_requests"):
+        print(f"{unchecked} service log request(s) could not be matched conclusively.")
     for row in report.get("server_operations_missing_from_published", []):
         print(
             f"Check server {row['method']} path item {row['server_path_item']} "
@@ -378,7 +460,7 @@ def _print_review(report):
 def run(args):
     bundles = args.bundle
     if (
-        not (bundles or args.har or args.openapi)
+        not (bundles or args.har or args.openapi or args.request_log)
         or len(bundles) + len(args.previous_bundle) > 16
     ):
         print("Supply a HAR, an OpenAPI file or up to 16 shipped bundle files.")
@@ -392,7 +474,24 @@ def run(args):
     if args.previous_har and not args.har:
         print("An earlier HAR requires --har.")
         return 2
-    if args.har and args.openapi and not args.api_base:
+    scope = None
+    if args.request_log:
+        service = (args.service or "").split("/")
+        if (
+            not re.fullmatch(r"[a-z0-9][a-z0-9.:\-]*", args.project or "")
+            or len(service) != 2
+            or not all(IDENTIFIER.fullmatch(part) for part in service)
+        ):
+            print("A request log requires --project ID and --service REGION/NAME.")
+            return 2
+        if not args.openapi:
+            print("Comparing service requests requires --openapi.")
+            return 2
+        scope = (args.project, *service)
+    elif args.project is not None or args.service is not None:
+        print("Use --project and --service with --request-log.")
+        return 2
+    if (args.har or args.request_log) and args.openapi and not args.api_base:
         print("Comparing requests with a specification requires --api-base.")
         return 2
     base = None
@@ -427,6 +526,7 @@ def run(args):
             "previous_openapi",
             "har",
             "previous_har",
+            "request_log",
         )
     )
     for name, file in files:
@@ -441,8 +541,10 @@ def run(args):
             data = local_artifact.load_json(file, FILE_BYTES)
             if name.endswith("har"):
                 artifacts[name] = _har(data, coverage)
-                for _, origin, _, _ in artifacts[name]:
+                for _, origin, _, _, _ in artifacts[name]:
                     origins[origin].add(name)
+            elif name == "request_log":
+                artifacts[name] = _service_requests(data, coverage, scope)
             else:
                 artifacts[name] = _spec(data, coverage)
         except (KeyError, OSError, RecursionError, TypeError, ValueError):
@@ -454,12 +556,27 @@ def run(args):
         ],
         "bundle_config_candidates": config,
     }
+    if scope:
+        report["request_log_scope"] = dict(
+            zip(("project", "region", "service"), scope, strict=True)
+        )
     if "openapi" in artifacts:
         paths = artifacts["openapi"]
         supported = not sources["openapi"]["gaps"]
         if args.har and "har" in artifacts:
             report.update(
                 _inventory(paths, artifacts["har"], base, sources["har"], supported)
+            )
+        if "request_log" in artifacts:
+            report.update(
+                _inventory(
+                    paths,
+                    artifacts["request_log"],
+                    base,
+                    sources["request_log"],
+                    supported,
+                    service_log=True,
+                )
             )
         for source, field in (
             ("previous_openapi", "declared_auth_changes"),
