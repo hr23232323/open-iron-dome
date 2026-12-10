@@ -16,6 +16,13 @@ BROAD_ROLES = {
     "roles/resourcemanager.projectIamAdmin": "Project IAM Admin",
     "roles/iam.securityAdmin": "Security Admin",
 }
+# A key on an account with any of these can deploy code, change resources or act
+# as another account. Besides the broad roles: every predefined admin role, and
+# the two roles that let a holder act as or mint tokens for other accounts.
+ACT_AS_ROLES = {
+    "roles/iam.serviceAccountUser": "Service Account User",
+    "roles/iam.serviceAccountTokenCreator": "Service Account Token Creator",
+}
 ROLE_NAME = re.compile(
     r"(?:roles|projects/[a-z0-9.:-]+/roles|organizations/[0-9]+/roles)/[A-Za-z0-9_.]+"
 )
@@ -44,8 +51,8 @@ ACCESS_NEXT_STEP = (
 )
 KEY_NEXT_STEP = "Confirm what still uses this key. Delete it if nothing does."
 BROAD_KEY_NEXT_STEP = (
-    "Anyone with a copy of this key can change most of the project. "
-    "Delete the key or reduce the account's roles."
+    "Anyone with a copy of this key gets the account's admin-level roles. "
+    "Delete the key (CI can sign in without one) or reduce the account's roles."
 )
 
 
@@ -69,6 +76,15 @@ def project_roles(project):
                 if isinstance(member, str):
                     roles.setdefault(member, set()).add(binding["role"])
     return roles
+
+
+def is_strong(role):
+    """Say whether a key on an account holding this project role is high risk."""
+    return (
+        role in BROAD_ROLES
+        or role in ACT_AS_ROLES
+        or (role.startswith("roles/") and "admin" in role.lower())
+    )
 
 
 def held_roles(roles, account):
@@ -186,7 +202,7 @@ def collect_keys(result, progress):
 
 
 def add_key_roles(result, roles):
-    """Raise a key to high when its account has a broad project role."""
+    """Raise a key to high when its account has a broad or admin project role."""
     for finding in result.findings:
         if finding["rule"] != KEY_RULE:
             continue
@@ -194,7 +210,7 @@ def add_key_roles(result, roles):
         finding["evidence"]["project_roles"] = (
             None if held is None else held[:ROLE_LIMIT]
         )
-        if held and any(role in held for role in BROAD_ROLES):
+        if held and any(is_strong(role) for role in held):
             finding["severity"] = "high"
             finding["next_step"] = BROAD_KEY_NEXT_STEP
 

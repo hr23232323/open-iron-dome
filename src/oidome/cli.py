@@ -229,13 +229,18 @@ def _print_keys(findings, color):
         created = (evidence["created_at"] or "unknown")[:10]
         expires = (evidence["expires_at"] or "never")[:10]
         roles = evidence.get("project_roles")
-        role = " and ".join(
-            label for name, label in iam.BROAD_ROLES.items() if name in (roles or [])
-        )
+        strong = [
+            iam.BROAD_ROLES.get(name) or iam.ACT_AS_ROLES.get(name) or name[6:]
+            for name in roles or []
+            if iam.is_strong(name)
+        ]
+        role = " and ".join(strong[:2])
+        if len(strong) > 2:
+            role += f" (+{len(strong) - 2} more)"
         if not role:
             role = "unknown" if roles is None else "none"
         rows.append((account, created, expires, role, _review(finding)))
-    headers = ("Service account", "Key created", "Expires", "Broad role", "Review")
+    headers = ("Service account", "Key created", "Expires", "Admin role", "Review")
     _print_table(headers, rows, [""] * len(rows), color)
 
 

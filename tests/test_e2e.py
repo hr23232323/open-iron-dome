@@ -321,6 +321,25 @@ def test_a_new_key_adds_its_finding(tmp_path):
     assert changed(before, after) == ({shop.key_id(new_key)}, set())
 
 
+@pytest.mark.parametrize(
+    ("role", "severity", "label"),
+    [
+        ("roles/run.admin", "high", "run.admin"),
+        ("roles/artifactregistry.admin", "high", "artifactregistry.admin"),
+        ("roles/iam.serviceAccountUser", "high", "Service Account User"),
+        ("roles/run.viewer", "info", "none"),
+    ],
+)
+def test_a_key_on_an_admin_account_is_high(tmp_path, role, severity, label):
+    cloud, shop, _ = small_app(tmp_path)
+    key = shop.key("ci")
+    shop.grant(role, f"serviceAccount:{key['account']}")
+    scan = cloud.scan(*SCAN_SHOP, "--json")
+    assert scan.severities[shop.key_id(key)] == severity
+    table = cloud.scan("--project", "demo-shop").stdout.splitlines()
+    assert any(line.lstrip().startswith("ci") and label in line for line in table)
+
+
 def test_a_deleted_key_drops_its_finding(tmp_path):
     cloud, shop, key = small_app(tmp_path)
     before = cloud.scan(*SCAN_SHOP)
