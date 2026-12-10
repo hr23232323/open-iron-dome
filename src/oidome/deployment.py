@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from oidome import cloud_run, diff
+from oidome import artifact_repo, cloud_run, diff
 from oidome.local_artifact import load_json
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -530,6 +530,12 @@ def add_parser(commands):
             required=name in ("service", "revisions"),
             help=description + " JSON export.",
         )
+    parser.add_argument(
+        "--repo",
+        type=Path,
+        metavar="PATH",
+        help="Compare serving image packages with pinned versions in this checkout.",
+    )
     parser.add_argument("--json", action="store_true", help="Print JSON.")
 
 
@@ -561,6 +567,8 @@ def analyze(args):
         gaps.add(f"revisions: {exc}")
 
     evidence = report["evidence"]
+    repo = getattr(args, "repo", None)
+    image_sources = {}
     digests = {
         digest for target in active.values() for digest in target["image_digests"]
     }
@@ -612,6 +620,9 @@ def analyze(args):
                 result = provenance(data, digests)
             else:
                 digest, result = record_artifact(data, digests, kind)
+                if repo is not None:
+                    coordinates, skipped = artifact_repo.image_packages(data, kind)
+                    image_sources[kind] = (digest, coordinates, skipped)
             evidence[kind] = {
                 "rows": result[:OUTPUT_LIMIT],
                 "rows_omitted": max(0, len(result) - OUTPUT_LIMIT),
@@ -631,6 +642,17 @@ def analyze(args):
         except Gap as exc:
             coverage[kind] = "incomplete"
             gaps.add(f"{kind}: {exc}")
+    if repo is not None:
+        joined, warnings = artifact_repo.compare(
+            repo, image_sources, active, OUTPUT_LIMIT
+        )
+        if any(coverage[k] == "incomplete" for k in ("sbom", "image_scan")):
+            warnings.add("Coverage of supplied image reports is incomplete.")
+        if coverage["revisions"] != "reviewed":
+            warnings.add("Coverage of serving revisions is incomplete.")
+        evidence["repo"] = joined
+        coverage["repo"] = "incomplete" if warnings else "reviewed"
+        gaps.update(f"repo: {warning}" for warning in warnings)
     report["traffic_targets"] = list(active.values())[:OUTPUT_LIMIT]
     if len(active) > OUTPUT_LIMIT:
         coverage["service"] = "incomplete"
