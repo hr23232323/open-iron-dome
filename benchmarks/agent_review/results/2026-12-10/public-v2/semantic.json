@@ -1,0 +1,24 @@
+{
+  "type": "secondary blinded model adjudication",
+  "reviewers": [
+    "anthropic/claude-sonnet-4.5",
+    "google/gemini-3.5-flash"
+  ],
+  "rubric_sha256": "aa4ce97727d13f15809a87a010c0c6bbd3ac94f26c9f323842cfecc7dc07dc83",
+  "arms": {
+    "bare": {
+      "reviews": 11,
+      "both_pass": 1,
+      "disputed": 0,
+      "no_submission": 8
+    },
+    "oidome": {
+      "reviews": 11,
+      "both_pass": 2,
+      "disputed": 2,
+      "no_submission": 5
+    }
+  },
+  "labeled_submissions": 9,
+  "agreed": 7
+}

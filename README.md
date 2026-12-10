@@ -130,7 +130,7 @@ Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) 
 
 ## Docs
 
-- [Agent benchmark](benchmarks/agent_review/README.md) compares the same agent with and without OIDome on synthetic reviews and a policy repair.
+- The agent benchmark compares the same model with and without OIDome on synthetic reviews and an executable policy repair. [Run it](benchmarks/agent_review/README.md) · [118-review baseline](benchmarks/agent_review/results/2026-12-10/README.md)
 - [Vision](docs/vision.md): where OIDome is going and what stays fixed
 - [Coverage plan](docs/coverage.md): what is checked, in what order, and the known gaps
 - [Design](docs/design.md): how the CLI and skills fit together

@@ -1,0 +1,12 @@
+{"case": "birch-17", "seed": 1, "repeat": 0, "arm": "bare", "submitted": false, "first_review": null, "second_review": null}
+{"case": "birch-17", "seed": 1, "repeat": 0, "arm": "oidome", "submitted": false, "first_review": null, "second_review": null}
+{"case": "birch-17", "seed": 1, "repeat": 1, "arm": "bare", "submitted": true, "first_review": "fail", "second_review": "fail"}
+{"case": "birch-17", "seed": 1, "repeat": 1, "arm": "oidome", "submitted": false, "first_review": null, "second_review": null}
+{"case": "elm-58", "seed": 1, "repeat": 0, "arm": "bare", "submitted": true, "first_review": "fail", "second_review": "fail"}
+{"case": "elm-58", "seed": 1, "repeat": 0, "arm": "oidome", "submitted": false, "first_review": null, "second_review": null}
+{"case": "elm-58", "seed": 1, "repeat": 1, "arm": "bare", "submitted": true, "first_review": "fail", "second_review": "fail"}
+{"case": "elm-58", "seed": 1, "repeat": 1, "arm": "oidome", "submitted": true, "first_review": "pass", "second_review": "pass"}
+{"case": "reed-26", "seed": 1, "repeat": 0, "arm": "bare", "submitted": true, "first_review": "pass", "second_review": "fail"}
+{"case": "reed-26", "seed": 1, "repeat": 0, "arm": "oidome", "submitted": true, "first_review": "fail", "second_review": "fail"}
+{"case": "reed-26", "seed": 1, "repeat": 1, "arm": "bare", "submitted": false, "first_review": null, "second_review": null}
+{"case": "reed-26", "seed": 1, "repeat": 1, "arm": "oidome", "submitted": true, "first_review": "pass", "second_review": "fail"}

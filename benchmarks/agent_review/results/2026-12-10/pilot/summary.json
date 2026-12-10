@@ -1,0 +1,35 @@
+{
+  "pairs": 20,
+  "cases": 10,
+  "mean_paired_delta": 0,
+  "case_bootstrap_95": [
+    0,
+    0
+  ],
+  "arms": {
+    "bare": {
+      "passed": 0,
+      "false_alerts": 0,
+      "missed": 28,
+      "unsupported": 0,
+      "false_assurance": 0,
+      "median_seconds": 180.01,
+      "shell_calls": 53,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "cost": null
+    },
+    "oidome": {
+      "passed": 0,
+      "false_alerts": 1,
+      "missed": 28,
+      "unsupported": 0,
+      "false_assurance": 0,
+      "median_seconds": 180.0,
+      "shell_calls": 51,
+      "prompt_tokens": null,
+      "completion_tokens": null,
+      "cost": null
+    }
+  }
+}
