@@ -108,7 +108,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 
 ## Built for agents
 
-Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. For dependencies, give it the [OIDome deps skill](skills/oidome-deps/SKILL.md) and ask, “Are any of this repo's dependencies vulnerable?” For unusual 404 traffic, use the [request-log skill](skills/oidome-logs/SKILL.md). Copy the relevant folder from `skills/` into your agent's skills directory.
+Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. For dependencies, give it the [OIDome deps skill](skills/oidome-deps/SKILL.md) and ask, “Are any of this repo's dependencies vulnerable?” For unusual 404 traffic, use the [request-log skill](skills/oidome-logs/SKILL.md). To fix what a scan found, the [fix skill](skills/oidome-fix/SKILL.md) changes code on small branches, groups them into pull requests and hands every cloud change back to you as ordered commands. Copy the relevant folder from `skills/` into your agent's skills directory.
 
 ## Principles
 
