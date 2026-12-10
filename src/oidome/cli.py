@@ -11,6 +11,7 @@ from pathlib import Path
 
 from oidome import (
     __version__,
+    access,
     advisories,
     cloud_run,
     diff,
@@ -19,6 +20,7 @@ from oidome import (
     request_logs,
     review,
     scanner,
+    watch,
 )
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
@@ -153,6 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
     logs.add_argument(
         "--json", action="store_true", help="Print aggregate evidence as JSON."
     )
+
+    for module in (access, watch):
+        module.add_parser(commands)
 
     return parser
 
@@ -875,6 +880,12 @@ def _run_review(args, intent_lines, intent_reasons):
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    offline = {
+        "access": access,
+        "watch": watch,
+    }
+    if args.command in offline:
+        return offline[args.command].run(args)
     if args.command == "diff":
         return _run_diff(args)
     if args.project is not None and not re.fullmatch(
