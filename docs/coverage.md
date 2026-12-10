@@ -122,7 +122,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 
 ### Committed secret files
 
-The Git index (the staging area) establishes which paths are tracked. A subfolder of a repository is checked against the enclosing index, for the paths beneath it. A folder outside any Git checkout has nothing tracked: the rule is left out of `checks` and coverage notes `git_checkout: false`. Without a readable, supported index (including worktrees and submodules, whose `.git` is a pointer file), tracked status is unknown and coverage is incomplete.
+The Git index (the staging area) establishes which paths are tracked. A subfolder of a repository is checked against the enclosing index, for the paths beneath it. A folder outside any Git checkout has nothing tracked: the rule is left out of `checks` and coverage notes `git_checkout: false`. In a linked worktree or a submodule, `.git` is a pointer file: the index is read from the folder it names. Without a readable, supported index, tracked status is unknown and coverage is incomplete.
 
 - The index is not the last commit. After `git rm --cached` without a commit, the file no longer counts and review resolves the finding, while the last commit and the remote still hold it. Confirm the removal was committed and pushed, and rotate the credential regardless.
 - History is outside this check. A file deleted in an earlier commit can still expose a credential in a clone.

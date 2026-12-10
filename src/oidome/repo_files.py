@@ -19,6 +19,7 @@ NEXT_STEP = (
 INDEX_LIMIT = 32 * 1024 * 1024
 ENTRY_LIMIT = 100_000
 PATH_LIMIT = 4096
+POINTER_LIMIT = 4096
 # A service account key file is about 2.3 KB. Larger JSON is not one.
 KEY_SIZE_LIMIT = 8 * 1024
 # Tools rewrite these all the time, and none of them holds a key.
@@ -214,6 +215,19 @@ def _git_root(root):
     return None
 
 
+def _pointed_git_dir(top):
+    """Follow the .git file of a linked worktree or submodule to its Git folder."""
+    with _open(top, b".git") as file:
+        text = file.read(POINTER_LIMIT + 1)
+    if not text.startswith(b"gitdir: ") or len(text) > POINTER_LIMIT:
+        raise Unchecked("The .git pointer file is malformed.")
+    target = text[len(b"gitdir: ") :].rstrip(b"\r\n")
+    if not target or b"\n" in target or b"\0" in target:
+        raise Unchecked("The .git pointer file is malformed.")
+    # A relative target is relative to the folder holding the pointer.
+    return (top / os.fsdecode(target)).resolve()
+
+
 def collect(root):
     """Return (findings, coverage errors, whether a Git checkout was found).
 
@@ -231,8 +245,10 @@ def collect(root):
         if git_dir.is_symlink():
             raise Unchecked("The .git directory is a symbolic link.")
         if git_dir.is_file():
-            raise Unchecked("The .git entry is a pointer file.")
-        with _open(top, b".git/index") as file:
+            index_root, index = _pointed_git_dir(top), b"index"
+        else:
+            index_root, index = top, b".git/index"
+        with _open(index_root, index) as file:
             data = file.read(INDEX_LIMIT + 1)
         if len(data) > INDEX_LIMIT:
             raise Unchecked("Git index exceeds the size limit.")

@@ -815,12 +815,16 @@ def test_hostile_json_numbers_do_not_crash(tmp_path, capsys):
     assert report["coverage"]["status"] == "complete" and not report["findings"]
 
 
-@pytest.mark.parametrize("dotgit", ["pointer", "corrupt", "missing index"])
+@pytest.mark.parametrize(
+    "dotgit", ["dangling pointer", "bad pointer", "corrupt", "missing index"]
+)
 def test_unknown_tracked_files(tmp_path, capsys, dotgit):
     (tmp_path / ".env").write_text("DEMO=synthetic")
     gitdir = tmp_path / ".git"
-    if dotgit == "pointer":
+    if dotgit == "dangling pointer":
         gitdir.write_text("gitdir: ../elsewhere")
+    elif dotgit == "bad pointer":
+        gitdir.write_text("not a pointer")
     elif dotgit in ("corrupt", "missing index"):
         gitdir.mkdir()
         if dotgit == "corrupt":
@@ -830,6 +834,43 @@ def test_unknown_tracked_files(tmp_path, capsys, dotgit):
     (error,) = report["coverage"]["errors"]
     assert ".git" in error["resource"]
     assert not report["findings"]
+
+
+def test_linked_worktree_and_submodule_are_checked(tmp_path, capsys):
+    main_repo = tmp_path / "main"
+    main_repo.mkdir()
+    (main_repo / ".env").write_text("DEMO=synthetic")
+    init_repo(main_repo)
+    git(
+        main_repo,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.test",
+        "commit",
+        "-qm",
+        "init",
+    )
+    worktree = tmp_path / "fix-branch"
+    git(main_repo, "worktree", "add", "-q", "-b", "fix", str(worktree))
+    assert (worktree / ".git").is_file()
+    report = scan(worktree, capsys)
+    assert report["coverage"]["status"] == "complete"
+    assert ids(report) == {"repo.secret-file:.env"}
+
+    # A submodule's .git file points into the parent's .git/modules folder.
+    module_git = main_repo / ".git" / "modules" / "lib"
+    module_git.parent.mkdir()
+    shutil.copytree(
+        main_repo / ".git",
+        module_git,
+        ignore=shutil.ignore_patterns("modules", "worktrees"),
+    )
+    library = tmp_path / "lib"
+    library.mkdir()
+    (library / ".env").write_text("DEMO=synthetic")
+    (library / ".git").write_text(f"gitdir: {os.path.relpath(module_git, library)}\n")
+    assert ids(scan(library, capsys)) == {"repo.secret-file:.env"}
 
 
 def fake_key(private_key="SYNTHETIC"):
