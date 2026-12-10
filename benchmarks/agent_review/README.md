@@ -2,6 +2,17 @@
 
 Run the same text model, acting through a shell, on the same synthetic app twice. Both runs get stock Python, a shell, raw files and the same fake provider CLI. One also gets OIDome and its skills. The primary outcome is the fraction of owner reviews with every material decision, action, supporting fact and evidence source correct, including the coverage judgment. A policy repair also has to pass behavioral checks.
 
+## Try the rollout locally
+
+The public cases can also generate disposable evidence for a human or an existing coding agent. This example prints the owner request, then reviews the traffic allocations and image digest. Use a new output directory.
+
+```sh
+uv run python benchmarks/agent_review/example.py rollout --out /tmp/oidome-rollout
+uv run oidome deployment --service /tmp/oidome-rollout/service.json \
+  --revisions /tmp/oidome-rollout/revisions.json \
+  --image-scan /tmp/oidome-rollout/image-scan.json
+```
+
 ## Run a pair
 
 Use this checkout's development environment and a local Docker daemon. The model adapter receives only messages from the evaluator. The example adapter calls an already-running OpenAI-compatible text model on loopback port 8080 (`OIDOME_BENCH_MODEL_PORT` overrides it). Use the model ID served by that endpoint.

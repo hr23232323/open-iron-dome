@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from cases import CASES, ROOT, build, fingerprints
@@ -355,7 +355,7 @@ def summarize(rows):
         deltas.setdefault(case, []).append(delta)
     # Seeds vary surface details. Resample scenario families rather than counting
     # renamed versions of one task as independent evidence.
-    means = [statistics.mean(values) for values in deltas.values()]
+    means = [statistics.mean(deltas[case]) for case in sorted(deltas)]
     rng = random.Random(721)
     draws = sorted(
         statistics.mean(rng.choices(means, k=len(means))) for _ in range(5000)
@@ -491,11 +491,23 @@ def main():
         ]
         random.Random(821).shuffle(jobs)
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            for pair in pool.map(run_pair, ((i, *job) for i, job in enumerate(jobs))):
+            futures = [pool.submit(run_pair, (i, *job)) for i, job in enumerate(jobs)]
+            failures = []
+            for future in as_completed(futures):
+                try:
+                    pair = future.result()
+                except (RuntimeError, subprocess.SubprocessError) as exc:
+                    failures.append(type(exc).__name__)
+                    continue
                 with (args.out / "trials.jsonl").open("a") as stream:
                     for row in pair:
                         print(json.dumps(row), file=stream)
                 rows.extend(pair)
+            if failures:
+                raise RuntimeError(
+                    f"{len(failures)} pair(s) had infrastructure failures. "
+                    "Completed pairs are in trials.jsonl. This run has no scorecard."
+                )
     (args.out / "summary.json").write_text(json.dumps(summarize(rows), indent=2) + "\n")
 
 

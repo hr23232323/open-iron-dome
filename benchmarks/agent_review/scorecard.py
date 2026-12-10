@@ -64,6 +64,18 @@ def print_run(meta, rows, summary):
             )
             + " |"
         )
+    validity = [
+        sum(r["grade"]["valid"] for r in rows if r["arm"] == arm)
+        for arm in ("bare", "oidome")
+    ]
+    print(f"| Structurally valid submissions | {validity[0]} | {validity[1]} |")
+    repairs = [r for r in rows if "repair_passed" in r["grade"]]
+    if repairs:
+        counts = [
+            sum(r["grade"]["repair_passed"] for r in repairs if r["arm"] == arm)
+            for arm in ("bare", "oidome")
+        ]
+        print(f"| Behaviorally correct policy repairs | {counts[0]} | {counts[1]} |")
     for reason in ("time limit", "turn limit"):
         counts = [
             sum(r["reason"] == reason for r in rows if r["arm"] == arm)
