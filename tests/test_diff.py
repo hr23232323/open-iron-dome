@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from oidome import cloud_run, diff, iam
+from oidome import cloud_run, diff, iam, scanner
 from oidome.cli import main
 
 CHECKS = [*cloud_run.RULES, iam.KEY_RULE, iam.ACCESS_RULE]
@@ -630,6 +630,9 @@ def test_reports_saved_by_scan_can_be_compared(monkeypatch, tmp_path, capsys):
         return subprocess.CompletedProcess(args, 0, json.dumps(data).encode(), b"")
 
     monkeypatch.setattr(subprocess, "run", run)
+    # Comparing "later" with "all" below swaps their order on purpose. Diff refuses
+    # a newer report given first, so pin the clock instead of racing a second.
+    monkeypatch.setattr(scanner, "_now", lambda: "2025-01-01T12:00:00Z")
     assert main(["scan", "--project", "example-project", "--json-file", "one"]) == 0
     assert main(["scan", "--all-projects", "--json-file", "all"]) == 0
     members.append("user:grace@example.test")
