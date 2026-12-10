@@ -6,6 +6,36 @@ from pathlib import Path
 import pytest
 
 
+def test_review_scratch_is_private_and_cleaned_after_an_interrupted_review(
+    bench, tmp_path, monkeypatch
+):
+    starts, stops = [], []
+
+    def start(cmd, **kwargs):
+        starts.append(cmd)
+        return "synthetic-container\n"
+
+    def stop(cmd, **kwargs):
+        stops.append(cmd)
+
+    monkeypatch.setattr(subprocess, "check_output", start)
+    monkeypatch.setattr(subprocess, "run", stop)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        with bench.review_shell(
+            "image", tmp_path, tmp_path / "kit", "bare", "trial", 120
+        ) as cmd:
+            assert cmd[:3] == ["docker", "exec", "synthetic-container"]
+            raise RuntimeError("interrupted")
+    assert starts[0][-4:] == ["--detach", "image", "sleep", "210"]
+    assert "--network=none" in starts[0] and "--read-only" in starts[0]
+    assert stops == [["docker", "rm", "--force", "synthetic-container"]]
+    with bench.review_shell(
+        "image", tmp_path, tmp_path / "kit", "bare", "command", 120
+    ) as cmd:
+        assert cmd[:3] == ["docker", "run", "--rm"]
+    assert len(starts) == len(stops) == 1
+
+
 def test_rollout_case_and_owner_rubric(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(root / "benchmarks/agent_review"))

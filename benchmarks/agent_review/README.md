@@ -2,6 +2,8 @@
 
 Run the same text model, acting through a shell, on the same synthetic app twice. Both runs get stock Python, a shell, raw files and the same fake provider CLI. One also gets OIDome and its skills. The primary outcome is the fraction of owner reviews with every material decision, action, supporting fact and evidence source correct, including the coverage judgment. A policy repair also has to pass behavioral checks.
 
+The [December 10 benchmark report](results/2026-12-10/README.md) gives the results of 118 model reviews, including the initial diagnostics, paired results and independent readings of submitted answers.
+
 ## Try the rollout locally
 
 The public cases can also generate disposable evidence for a human or an existing coding agent. This example prints the owner request, then reviews the traffic allocations and image digest. Use a new output directory.
@@ -28,7 +30,7 @@ uv run python benchmarks/agent_review/scorecard.py /tmp/oidome-trials
 
 Use a fresh output directory. Select another text-only model transport with `--adapter EXECUTABLE`. It reads one OpenAI-compatible chat completion request from stdin and returns the response to stdout. With no adapter, each model request is a line on stdout and each response a line on stdin. Keep tool execution in the evaluator. Synthetic messages can go to the chosen model provider. OIDome never contacts it.
 
-The evaluator starts a fresh, network-isolated container for every shell call. The mounts contain the same per-case files in both arms. The answer key, developer checkout, home directory, real cloud configuration and model credentials stay outside. Files under /tmp are ephemeral per call. The image is identified by immutable local ID before trials start. To compare against a stronger existing workflow, use `--image` with a pinned local Python image containing the owner's usual offline analysis tools. Both arms then receive those tools.
+Each arm gets its own network-isolated container, read-only case files and a 32 MiB temporary filesystem. Files in `/tmp` survive shell calls within that review and disappear when the container ends. Use `--scratch command` to reset temporary files on every shell call. The answer key, developer checkout, home directory, real cloud configuration and model credentials stay outside. The image is identified by immutable local ID before trials start. To compare against a stronger existing workflow, use `--image` with a pinned local Python image containing the owner's usual offline analysis tools. Both arms then receive those tools.
 
 ## Cases and scores
 

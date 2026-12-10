@@ -142,6 +142,10 @@ def share(current, destination):
 
 
 def compare_runs(a, b):
+    if a[0]["config"].get("scratch", "command") != b[0]["config"].get(
+        "scratch", "command"
+    ):
+        raise ValueError("Different scratch lifetimes.")
     for key in ("model", "max_tokens", "turns", "wall_seconds"):
         if a[0]["config"][key] != b[0]["config"][key]:
             raise ValueError(f"Different {key} settings.")
