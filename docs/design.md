@@ -79,6 +79,8 @@ Coverage dates KEV by its `dateReleased`. A missing catalog leaves status `unkno
 
 Diff and review record the old and new statuses in `changes.exploitation` when a finding moves between `not_listed` and `known`. An older report without this evidence, or a scan without usable KEV data, cannot establish a change.
 
+`repo.secret-file` reads Git index versions 2–4 directly, without invoking Git. A tracked dotenv file, named SSH private key or service account JSON produces one high finding per path. For tracked JSON whose indexed size is at most 8 KiB (a real key is about 2.3 KB), except tool-owned files such as `package.json` and `tsconfig.json`, the scanner checks for an object with `type` equal to `service_account` and a `private_key` field. It reads the working copy only when its Git blob ID matches the index, and never reads Git's object store. Only the cleaned path and the kind enter the report. It reads the enclosing repository's index for a subfolder and leaves the rule out of `checks` outside any Git checkout. An unsupported or unreadable index, or an unverifiable candidate, makes coverage incomplete. The index is the staging area, so a staged removal already counts as gone. The existing intent, diff and review rules apply to the path ID.
+
 Every report has `scanned_at`. `diff` uses it to refuse two reports given in the wrong order.
 
 ## Running before a PyPI release

@@ -29,7 +29,7 @@ oidome diff LAST_WEEK.json TODAY.json
 oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/state/oidome
 ```
 
-- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware. The advisory data is a folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill refreshes the advisory records and CISA’s Known Exploited Vulnerabilities (KEV) catalog. Matches in KEV appear first.
+- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware, using a local folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill refreshes those records and CISA’s Known Exploited Vulnerabilities (KEV) catalog, and matches in KEV appear first. It also checks the Git index for tracked dotenv files, service account keys and SSH private keys.
 - **`logs`** reviews up to two local request-log exports for one service. It flags successful responses to secret and admin paths for verification, counts probes, and reports sources reaching eight distinct missing paths within 60 seconds.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
@@ -86,7 +86,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | Dependencies: ask an advisory API instead of downloading (opt-in) | ○ | | | |
 | Dependencies: pnpm, Yarn and other lockfiles | ○ | | | |
 | Dependencies: known exploitation from CISA KEV | | | ✅ | |
-| Repository: secret files committed to Git | ○ | | | |
+| Repository: secret files tracked in the current Git index | | | ✅ | |
 | **Over time** | | | | |
 | Changes: what is new or gone between two scans | | | ✅ | |
 | One-shot review with private baselines for a repository, selected services, a project or all visible projects | | | ✅ | |

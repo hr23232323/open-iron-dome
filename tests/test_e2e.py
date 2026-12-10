@@ -9,6 +9,7 @@ codes and what a change in the cloud does to the report.
 import fcntl
 import itertools
 import json
+import os
 import re
 import shutil
 import stat
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from fake_cloud import FakeCloud
-from test_repo import ADVISORIES, advisory, copy_repo, edit_lock
+from test_repo import ADVISORIES, advisory, copy_repo, edit_lock, git, init_repo
 
 from oidome import gcloud, scanner
 
@@ -605,6 +606,145 @@ def repo_review(repo, state, *options, advisories=ADVISORIES):
     )
 
 
+def fake_key(private_key="SYNTHETIC"):
+    """A made-up service account key file, sized like a real one (about 2.3 KB)."""
+    return json.dumps(
+        {
+            "type": "service_account",
+            "project_id": "demo-shop",
+            "private_key_id": "0" * 40,
+            "private_key": private_key,
+            "client_email": "deployer@demo-shop.iam.gserviceaccount.test",
+            "padding": "x" * 2000,
+        }
+    )
+
+
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_tracked_secret_files(tmp_path, monkeypatch, version):
+    repo = tmp_path / "service"
+    config = repo / "config"
+    config.mkdir(parents=True)
+    marker = "SYNTHETIC-KEY-VALUE-NEVER-REPORT"
+    for name in (
+        ".env",
+        ".env.example",
+        ".env.sample",
+        ".env.local.template",
+        ".env.dist",
+        "id_ed25519",
+        "id_rsa",
+        "id_ecdsa",
+        "id_rsa.pub",
+    ):
+        (repo / name).write_text(marker)
+    (config / ".env.production").write_text(marker)
+    key = config / "deploy.json"
+    key.write_text(fake_key(marker))
+    (repo / "unrelated.json").write_text('{"private_key":"synthetic"}')
+    (repo / "no-key.json").write_text('{"type":"service_account"}')
+    # Cross the v4 one-byte prefix-removal boundary.
+    (repo / ("a" * 140)).touch()
+    init_repo(repo)
+    if version == 3:
+        git(repo, "update-index", "--skip-worktree", "no-key.json")
+    git(repo, "update-index", "--index-version", str(version))
+    assert int.from_bytes((repo / ".git/index").read_bytes()[4:8], "big") == version
+    (config / ".env").write_text(marker)  # present but untracked
+
+    fake_git = tmp_path / "git"
+    fake_git.write_text('#!/bin/sh\ntouch "$GIT_CALLED"\nexit 97\n')
+    fake_git.chmod(0o700)
+    called = tmp_path / "called"
+    monkeypatch.setenv("GIT_CALLED", str(called))
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    state = tmp_path / "state"
+    review = repo_review(repo, state, "--json")
+    assert marker not in review.stdout + review.stderr
+    assert review.returncode == 0
+    payload = json.loads(review.stdout)
+    assert payload["status"] == "baseline"
+    (saved,) = state.glob("repo-*.json")
+    assert marker not in saved.read_text()
+    report = payload["report"]
+    assert {f["id"]: f["evidence"] for f in report["findings"]} == {
+        "repo.secret-file:" + name: {"kind": kind}
+        for name, kind in (
+            (".env", "dotenv"),
+            ("config/.env.production", "dotenv"),
+            ("config/deploy.json", "gcp-service-account-key"),
+            ("id_ecdsa", "ssh-private-key"),
+            ("id_ed25519", "ssh-private-key"),
+            ("id_rsa", "ssh-private-key"),
+        )
+    }
+    assert all(f["severity"] == "high" for f in report["findings"])
+    saved_scan = tmp_path / "scan.json"
+    scan = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "oidome",
+            "scan",
+            "--repo",
+            str(repo),
+            "--advisories",
+            str(ADVISORIES),
+            "--json-file",
+            str(saved_scan),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert marker not in scan.stdout + scan.stderr + saved_scan.read_text()
+    assert scan.returncode == 0 and "config/deploy.json" in scan.stdout
+
+    # An unstaged deletion leaves the key in the index. Its contents are now
+    # unknown, so review must not call the finding resolved.
+    key.unlink()
+    later = repo_review(repo, state, "--json")
+    assert later.returncode == 1
+    comparison = json.loads(later.stdout)["diff"]
+    assert not comparison["resolved_findings"]
+    assert "repo.secret-file:config/deploy.json" in [
+        f["id"] for f in comparison["not_verified"]
+    ]
+    assert not called.exists()
+
+
+def test_review_verifies_secret_file_removal(tmp_path):
+    repo = tmp_path / "service"
+    repo.mkdir()
+    key = repo / "key.json"
+    key.write_text(fake_key())
+    init_repo(repo)
+    state = tmp_path / "state"
+    assert repo_review(repo, state, "--json").returncode == 0
+    # A placeholder in the working copy does not change what was committed.
+    key.write_text("{}")
+    edited = repo_review(repo, state, "--json")
+    assert edited.returncode == 1
+    assert not json.loads(edited.stdout)["diff"]["resolved_findings"]
+    index = repo / ".git/index"
+    good = index.read_bytes()
+    index.write_bytes(good[:-5])
+    partial = repo_review(repo, state, "--json")
+    assert partial.returncode == 1
+    comparison = json.loads(partial.stdout)["diff"]
+    assert not comparison["resolved_findings"]
+    assert [f["id"] for f in comparison["not_verified"]] == [
+        "repo.secret-file:key.json"
+    ]
+    index.write_bytes(good)
+    git(repo, "rm", "--cached", "-f", "--", "key.json")
+    assert key.exists()
+    changed = repo_review(repo, state, "--json")
+    assert changed.returncode == 0
+    resolved = json.loads(changed.stdout)["diff"]["resolved_findings"]
+    assert [f["id"] for f in resolved] == ["repo.secret-file:key.json"]
+
+
 def write_npm_lock(path, version):
     path.write_text(
         json.dumps(
@@ -671,6 +811,7 @@ def test_npm_effective_lockfile(
             write_npm_lock(path, locked)
         else:
             path.write_text("{")
+    init_repo(repo)
     result, report = scan_npm_repo(repo)
     if source is None:
         assert result.returncode == 1, result.stderr
@@ -723,6 +864,7 @@ def test_npm_selection_requires_a_local_exact_release(tmp_path, manifest):
     write_npm_lock(repo / "package-lock.json", "1.0.4")
     write_npm_lock(repo / "npm-shrinkwrap.json", "1.1.0")
 
+    init_repo(repo)
     result, report = scan_npm_repo(repo)
     assert result.returncode == 1, result.stderr
     coverage = report["coverage"]
@@ -755,6 +897,7 @@ def test_npm_lockfile_directories_are_walked(tmp_path):
         expected[f"{project}/{selected}"] = version
         expected[f"{project}/{ignored}/nested/package-lock.json"] = "1.0.4"
 
+    init_repo(repo)
     result, report = scan_npm_repo(repo)
     assert result.returncode == 0, result.stderr
     assert {lock["path"] for lock in report["coverage"]["lockfiles"]} == expected.keys()
@@ -781,6 +924,7 @@ def test_npm_nonregular_shrinkwrap(tmp_path, major, entry):
         write_npm_lock(outside, "1.1.0")
         shrinkwrap.symlink_to(outside)
 
+    init_repo(repo)
     result, report = scan_npm_repo(repo)
     coverage = report["coverage"]
     if major == 12:

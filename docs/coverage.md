@@ -24,7 +24,7 @@ These deepen areas that already exist. They come before area 7, in this order. T
 1. **Requests for secret and admin files.** A single successful request for `/.env` falls outside the distinct-404 rule. The Alpha rule checks known sensitive paths at every response status.
 2. **Known exploitation.** Available in Alpha. Repository scans prioritize exact CVE and alias matches in a local CISA KEV catalog. Review reports changes in catalog membership. The acceptance case below is covered by synthetic CLI tests. Exploit likelihood scores (EPSS) are still pending.
 3. **Cloud Run secrets and private identity (Alpha).** Project and app scans check the latest template for secret-looking environment names with literal values and private services for broad project roles on their runtime accounts.
-4. **Committed secret files.** `.env` files and service account key files tracked in a repository, reported by path only.
+4. **Committed secret files (Alpha).** `scan --repo` and `review --repo` report tracked dotenv files, service account keys and named SSH private keys by path and kind, reading the Git index directly.
 
 Stateful log history waits for a live pilot of the stateless rules. Whether network exposure (databases with public addresses, open firewall rules) goes before or after Storage buckets is the maintainer's decision, as are the new read commands either one needs.
 
@@ -119,6 +119,17 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - Lockfiles in hidden folders and in `venv` folders are skipped without a note.
 - Advisory data counts as covering an ecosystem when it holds any record for it, even one.
 - KEV rarely lists npm or PyPI library CVEs. Most findings are `not_listed`, which only means the catalog has no recorded exploitation for their IDs. Exploitation elsewhere is still possible.
+
+### Committed secret files
+
+The Git index (the staging area) establishes which paths are tracked. A subfolder of a repository is checked against the enclosing index, for the paths beneath it. A folder outside any Git checkout has nothing tracked: the rule is left out of `checks` and coverage notes `git_checkout: false`. Without a readable, supported index (including worktrees and submodules, whose `.git` is a pointer file), tracked status is unknown and coverage is incomplete.
+
+- The index is not the last commit. After `git rm --cached` without a commit, the file no longer counts and review resolves the finding, while the last commit and the remote still hold it. Confirm the removal was committed and pushed, and rotate the credential regardless.
+- History is outside this check. A file deleted in an earlier commit can still expose a credential in a clone.
+- A `.env` encrypted with sops or git-crypt is still reported by name. Record a decision for it.
+
+- Dotenv templates ending in `.example`, `.sample`, `.template` or `.dist` are excluded. The SSH check recognizes `id_rsa`, `id_ecdsa` and `id_ed25519`. The service account check reads only tracked JSON with an indexed size of at most 8 KiB, and skips tool-owned files (`package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `tsconfig.json`, `jsconfig.json`, `composer.json`, `deno.json`). A key padded beyond 8 KiB or saved under one of those names is missed.
+- Index reads are limited to 32 MiB and 100,000 entries. Split and sparse indexes require additional data and give incomplete coverage. A candidate JSON file whose working copy is missing or has unstaged changes, such as an edited `.vscode/settings.json`, makes coverage incomplete, because its committed contents are not read. Commit or stash the change to clear it. A checkout that converts line endings (`eol=crlf`, `core.autocrlf`) is compared with CRLF turned back into LF. Files that Git LFS or an encryption filter rewrites on checkout cannot be compared and stay unknown. Review then cannot call that finding resolved. An index written with `index.skipHash` is read for SHA-1 repositories only.
 
 ### Tests
 

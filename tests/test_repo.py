@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -17,8 +18,26 @@ VULNERABLE = "repo.deps.known-vulnerability"
 MALICIOUS = "repo.deps.malicious-package"
 
 
+def git(repo, *args):
+    subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+        capture_output=True,
+        check=True,
+    )
+
+
+def init_repo(repo):
+    git(repo, "init", "-q")
+    git(repo, "read-tree", "--empty")
+    git(repo, "add", "-f", "-A")
+
+
 def copy_repo(name, tmp_path):
-    return Path(shutil.copytree(HERE / "repos" / name, tmp_path / name))
+    repo = Path(shutil.copytree(HERE / "repos" / name, tmp_path / name))
+    init_repo(repo)
+    return repo
 
 
 def scan(repo, capsys, advisories=ADVISORIES, expect=0):
@@ -58,10 +77,15 @@ WEB_SHOP = {
 def test_npm_lockfile_findings(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     report = scan(copy_repo("web-shop", tmp_path), capsys)
-    assert report["repo"] == "web-shop" and report["checks"] == [MALICIOUS, VULNERABLE]
+    assert report["repo"] == "web-shop" and report["checks"] == [
+        MALICIOUS,
+        VULNERABLE,
+        "repo.secret-file",
+    ]
     assert re.fullmatch(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", report["scanned_at"])
     assert report["coverage"] == {
         "status": "complete",
+        "git_checkout": True,
         "lockfiles": [
             {
                 "path": "package-lock.json",
@@ -318,6 +342,7 @@ def test_a_workspace_members_own_dependency_counts_as_asked_for(
         },
     }
     (repo / "package-lock.json").write_text(json.dumps(lock))
+    init_repo(repo)
     report = scan(repo, capsys)
     direct = {
         f["evidence"]["version"]: f["evidence"]["direct"] for f in report["findings"]
@@ -346,6 +371,7 @@ def test_other_python_lockfiles_and_workspace_members(tmp_path, monkeypatch, cap
     # Installed code is not the project's own lockfile.
     (repo / "node_modules/x").mkdir(parents=True)
     (repo / "node_modules/x/yarn.lock").write_text("")
+    init_repo(repo)
     report = scan(repo, capsys)
     assert report["coverage"]["status"] == "complete"
     assert [item["path"] for item in report["coverage"]["lockfiles"]] == [
@@ -528,6 +554,7 @@ def test_text_report(tmp_path, monkeypatch, capsys):
 
     empty = tmp_path / "empty-repo"
     empty.mkdir()
+    init_repo(empty)
     assert main(["scan", "--repo", str(empty), "--advisories", str(ADVISORIES)]) == 0
     assert "No supported lockfile was found" in capsys.readouterr().out
 
@@ -592,6 +619,7 @@ def test_uv_matches_only_a_recognized_public_index(tmp_path, capsys, registry, p
         'version = 1\n[[package]]\nname = "demo-web"\nversion = "4.0.1"\n'
         f"source = {{ registry = {json.dumps(registry)} }}\n"
     )
+    init_repo(tmp_path)
     report = scan(tmp_path, capsys, expect=0 if public else 1)
     assert len(report["findings"]) == int(public)
     assert report["coverage"]["packages"] == int(public)
@@ -619,6 +647,7 @@ def test_private_uv_copy_does_not_hide_public_malware_match(tmp_path, capsys):
     lock = repo / "uv.lock"
     private = entry.format("https://internal.example.test/simple")
     lock.write_text(private)
+    init_repo(repo)
     assert not scan(repo, capsys, records, expect=1)["findings"]
     lock.write_text(private + entry.format("https://pypi.org/simple"))
     report = scan(repo, capsys, records, expect=1)
@@ -671,6 +700,7 @@ def test_dependency_advisory_history(tmp_path, monkeypatch, capsys, case):
         if case == "merge":
             record(other)
 
+    init_repo(repo)
     old = scan(repo, capsys, data)
     review = [
         "review",
@@ -745,3 +775,132 @@ def test_dependency_advisory_history(tmp_path, monkeypatch, capsys, case):
         else:
             resolved_ids = {finding["id"] for finding in result["resolved_findings"]}
             assert resolved_ids == ids(old)
+
+
+def test_folder_outside_git_skips_the_secret_file_rule(tmp_path, capsys):
+    (tmp_path / ".env").write_text("DEMO=synthetic")
+    report = scan(tmp_path, capsys)
+    assert report["coverage"]["status"] == "complete"
+    assert report["coverage"]["git_checkout"] is False
+    assert "repo.secret-file" not in report["checks"] and not report["findings"]
+
+
+def test_repository_subfolder_uses_the_enclosing_index(tmp_path, capsys):
+    service = tmp_path / "services" / "api"
+    service.mkdir(parents=True)
+    (service / ".env").write_text("DEMO=synthetic")
+    (tmp_path / ".env").write_text("DEMO=synthetic")  # outside the scanned folder
+    init_repo(tmp_path)
+    report = scan(service, capsys)
+    assert report["coverage"]["status"] == "complete"
+    assert ids(report) == {"repo.secret-file:.env"}
+
+
+def test_crlf_checkout_matches_the_index(tmp_path, capsys):
+    (tmp_path / ".gitattributes").write_text("*.json text eol=crlf\n")
+    (tmp_path / "deploy.json").write_text(json.dumps(json.loads(fake_key()), indent=2))
+    init_repo(tmp_path)
+    (tmp_path / "deploy.json").unlink()
+    git(tmp_path, "checkout", "--", "deploy.json")
+    assert b"\r\n" in (tmp_path / "deploy.json").read_bytes()
+    report = scan(tmp_path, capsys)
+    assert report["coverage"]["status"] == "complete"
+    assert ids(report) == {"repo.secret-file:deploy.json"}
+
+
+def test_hostile_json_numbers_do_not_crash(tmp_path, capsys):
+    (tmp_path / "x.json").write_text("1" * 5000)
+    init_repo(tmp_path)
+    report = scan(tmp_path, capsys)
+    assert report["coverage"]["status"] == "complete" and not report["findings"]
+
+
+@pytest.mark.parametrize("dotgit", ["pointer", "corrupt", "missing index"])
+def test_unknown_tracked_files(tmp_path, capsys, dotgit):
+    (tmp_path / ".env").write_text("DEMO=synthetic")
+    gitdir = tmp_path / ".git"
+    if dotgit == "pointer":
+        gitdir.write_text("gitdir: ../elsewhere")
+    elif dotgit in ("corrupt", "missing index"):
+        gitdir.mkdir()
+        if dotgit == "corrupt":
+            (gitdir / "index").write_bytes(b"invalid")
+    report = scan(tmp_path, capsys, expect=1)
+    assert report["coverage"]["status"] == "incomplete"
+    (error,) = report["coverage"]["errors"]
+    assert ".git" in error["resource"]
+    assert not report["findings"]
+
+
+def fake_key(private_key="SYNTHETIC"):
+    """A made-up service account key file, sized like a real one (about 2.3 KB)."""
+    return json.dumps(
+        {
+            "type": "service_account",
+            "project_id": "demo-shop",
+            "private_key_id": "0" * 40,
+            "private_key": private_key,
+            "client_email": "deployer@demo-shop.iam.gserviceaccount.test",
+            "padding": "x" * 2000,
+        }
+    )
+
+
+def test_unstaged_json_edits(tmp_path, capsys):
+    """npm install rewrites package files without staging them. Other small JSON
+    files with unstaged edits could hide a committed key, so they are unknown."""
+    (tmp_path / "package.json").write_text(
+        '{"name": "demo", "pad": "%s"}' % ("x" * 1500)
+    )
+    (tmp_path / "settings.json").write_text('{"theme": "dark"}')
+    init_repo(tmp_path)
+    (tmp_path / "package.json").write_text('{"name": "demo"}')
+    report = scan(tmp_path, capsys)
+    assert report["coverage"]["status"] == "complete" and not report["findings"]
+    (tmp_path / "settings.json").write_text('{"theme": "light"}')
+    partial = scan(tmp_path, capsys, expect=1)
+    (error,) = partial["coverage"]["errors"]
+    assert error["resource"] == "settings.json"
+
+
+def test_skip_hash_index_is_read(tmp_path, capsys):
+    (tmp_path / ".env").write_text("SYNTHETIC=1")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "index.skipHash", "true")
+    git(tmp_path, "add", "-A")
+    assert not any((tmp_path / ".git/index").read_bytes()[-20:])
+    assert ids(scan(tmp_path, capsys)) == {"repo.secret-file:.env"}
+
+
+def test_large_tracked_lockfile_remains_complete(tmp_path, capsys):
+    lock = {"lockfileVersion": 3, "packages": {}, "padding": "x" * (2**20)}
+    (tmp_path / "package-lock.json").write_text(json.dumps(lock))
+    init_repo(tmp_path)
+    report = scan(tmp_path, capsys)
+    assert report["coverage"]["status"] == "complete" and not report["findings"]
+
+
+def test_packed_json_requires_matching_working_contents(tmp_path, capsys):
+    key = tmp_path / "deploy.json"
+    key.write_text(fake_key())
+    (tmp_path / "large.json").write_text(" " * (2**20) + "{}")
+    init_repo(tmp_path)
+    git(tmp_path, "repack", "-ad")
+    assert ids(scan(tmp_path, capsys)) == {"repo.secret-file:deploy.json"}
+
+    key.write_text("{}")
+    partial = scan(tmp_path, capsys, expect=1)
+    assert partial["coverage"]["status"] == "incomplete"
+    (error,) = partial["coverage"]["errors"]
+    assert error["resource"] == "deploy.json"
+
+
+def test_text_report_shows_dependencies_and_secret_files(tmp_path, capsys):
+    repo = Path(shutil.copytree(HERE / "repos" / "web-shop", tmp_path / "web-shop"))
+    (repo / ".env").write_text("DEMO=synthetic")
+    init_repo(repo)
+    args = ["scan", "--repo", str(repo), "--advisories", str(ADVISORIES)]
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "Known-malicious package versions" in out
+    assert "Tracked secret files" in out and ".env" in out

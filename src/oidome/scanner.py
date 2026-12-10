@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
-from oidome import advisories, cloud_run, deps, iam, kev
+from oidome import advisories, cloud_run, deps, iam, kev, repo_files
 from oidome.gcloud import ReadError
 from oidome.gcloud import read as _read
 
@@ -260,7 +260,7 @@ def scan_repo(
     intent_lines=None,
     intent_reasons=None,
 ):
-    """Match a repository's locked dependency versions against advisory records."""
+    """Check locked dependency versions and secret files in the Git index."""
     packages, lockfiles, errors = deps.collect(root)
     wanted = {(package["ecosystem"], package["name"]) for package in packages}
     records, total, newest = [], None, None
@@ -300,15 +300,19 @@ def scan_repo(
                 "reason": "This advisory's version range could not be evaluated.",
             }
         )
+    secret_files, file_errors, in_git = repo_files.collect(root)
+    findings.extend(secret_files)
+    errors.extend(file_errors)
     lines = {
         line: key
         for line, key in (intent_lines or {}).items()
         if key.startswith(REPO_PREFIX)
     }
     matched = _review(findings, frozenset(lines.values()), intent_reasons)
+    # Known-exploited advisories first. Secret-file findings carry no KEV status.
     findings.sort(
         key=lambda item: (
-            item["evidence"]["exploitation"]["status"] != "known",
+            item["evidence"].get("exploitation", {}).get("status") != "known",
             _priority(item),
         )
     )
@@ -317,9 +321,12 @@ def scan_repo(
         "schema_version": 2,
         "scanned_at": _now(),
         "repo": name if REPO_NAME.fullmatch(name) else "repository",
-        "checks": list(advisories.RULES),
+        # Outside Git nothing is tracked. Leaving the rule out keeps diff from
+        # resolving earlier secret-file findings.
+        "checks": [*advisories.RULES, *([repo_files.RULE] if in_git else [])],
         "coverage": {
             "status": "incomplete" if errors else "complete",
+            "git_checkout": in_git,
             "lockfiles": lockfiles,
             "packages": len(packages),
             "advisories": {"records": total, "newest": newest},

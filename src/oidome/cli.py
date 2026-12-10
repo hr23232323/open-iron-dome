@@ -15,6 +15,7 @@ from oidome import (
     cloud_run,
     diff,
     iam,
+    repo_files,
     request_logs,
     review,
     scanner,
@@ -41,7 +42,7 @@ def _add_repo_options(parser, scope):
         "--repo",
         type=Path,
         metavar="PATH",
-        help="Check the locked dependency versions of a local repository.",
+        help="Check locked dependency versions and tracked secret files.",
     )
     parser.add_argument(
         "--advisories",
@@ -509,7 +510,8 @@ def _print_repo(report, hint=REVIEW_HINT):
     # Keep all advisories for a package row together when any one is in KEV.
     packages = defaultdict(list)
     for finding in findings:
-        packages[(finding["rule"], finding["resource"])].append(finding)
+        if finding["rule"] in advisories.RULES:
+            packages[(finding["rule"], finding["resource"])].append(finding)
     sections = defaultdict(list)
     for (rule, _), group in packages.items():
         known = any(
@@ -531,10 +533,29 @@ def _print_repo(report, hint=REVIEW_HINT):
             )
             print(f"\n{title}: {len(groups)}\n")
         _print_packages(groups, color, malicious, known)
-    if not findings and not lockfiles:
-        print("No supported lockfile was found, so nothing was checked.")
-    elif not findings and coverage["advisories"]["records"]:
+    if not lockfiles:
+        print("No supported lockfile was found.")
+    elif (
+        not packages
+        and not report["findings_omitted"]
+        and coverage["advisories"]["records"]
+    ):
         print("No locked version matches a published advisory.")
+    secrets = [item for item in findings if item["rule"] == repo_files.RULE]
+    print("\nTracked secret files (Git index only, history is not checked)")
+    if coverage.get("git_checkout") is False:
+        print("Not inside a Git checkout, so nothing is tracked to check.")
+    elif secrets:
+        rows = [
+            (item["resource"], item["evidence"]["kind"], _review(item))
+            for item in secrets
+        ]
+        _print_table(("Path", "Kind", "Review"), rows, [""] * len(rows), color)
+        print(repo_files.NEXT_STEP)
+    elif not report["findings_omitted"] and status == "complete":
+        print("No tracked secret files found.")
+    else:
+        print("No tracked secret files listed in this partial report.")
     if report["findings_omitted"]:
         print(f"Additional findings: {report['findings_omitted']}")
     if findings:
@@ -646,6 +667,8 @@ DIFF_CHECKS = {
 def _diff_resource(entry):
     """A short name for what a finding is about, taken from its validated ID."""
     resource = entry["id"].removeprefix(f"{entry['rule']}:")
+    if entry["rule"] == repo_files.RULE:
+        return resource
     resource = resource.removeprefix(f"projects/{entry['project']}/")
     if service := re.fullmatch(r"locations/([^/]+)/services/([^/]+)", resource):
         return f"{service[2]} ({service[1]})"
