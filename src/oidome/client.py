@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from oidome import local_artifact, request_logs
 from oidome.cloud_run import IDENTIFIER, SECRET_WORDS
+from oidome.terminal.client import print_client
 
 FILE_BYTES = 4 * 1024 * 1024
 MAX_ENTRIES = 2000
@@ -388,93 +389,21 @@ def _compare(current, other, old, current_complete):
     return changes
 
 
-def _print_review(report):
-    state = "complete" if report["complete"] else "incomplete"
-    print(f"Client artifact review — {state}")
-    if scope := report.get("request_log_scope"):
-        print(
-            f"Service log scope — {scope['project']} / "
-            f"{scope['region']}/{scope['service']}"
-        )
-    for source, coverage in report["coverage"].items():
-        details = [
-            f"{value} {key.replace('_', ' ')}"
-            for key, value in coverage.items()
-            if key != "gaps"
-        ]
-        details += [gap.replace("_", " ") for gap in coverage["gaps"]]
-        print(f"  {source} — {', '.join(details) or 'processed'}")
-    for origin in report["origins"]:
-        print(f"Origin {origin['origin']} — {', '.join(origin['sources'])}")
-    for key, label in (
-        ("origins_first_seen_in_current_har", "First seen in current session"),
-        ("origins_first_seen_in_current_bundles", "First referenced in current build"),
-    ):
-        for origin in report.get(key, []):
-            print(f"{label} — {origin}")
-    for row in report["bundle_config_candidates"]:
-        print(
-            f"Check literal assignment of {row['name']} in "
-            f"{row['source']} at character {row['character_offset']}."
-        )
-    for row in report.get("matched", []):
-        print(
-            f"Matched {row['requests']} request(s) to published "
-            f"{row['method']} path item {row['path_item']}."
-        )
-    for row in report.get("unmatched", []):
-        print(
-            f"Check HAR entry {row['har_entry']} — "
-            f"no matching published {row['method']} operation."
-        )
-    if unchecked := report.get("unverified_requests"):
-        print(f"{unchecked} request(s) could not be matched conclusively.")
-    for row in report.get("log_matched", []):
-        print(
-            f"Service logged HTTP {row['status']} for {row['requests']} request(s) "
-            f"matching published {row['method']} path item {row['path_item']}."
-        )
-    for row in report.get("log_unmatched", []):
-        print(
-            f"Check service log entry {row['log_entry']} — HTTP {row['status']} "
-            f"with no matching published {row['method']} operation."
-        )
-    if unchecked := report.get("log_unverified_requests"):
-        print(f"{unchecked} service log request(s) could not be matched conclusively.")
-    for row in report.get("server_operations_missing_from_published", []):
-        print(
-            f"Check server {row['method']} path item {row['server_path_item']} "
-            "missing from the published specification."
-        )
-    for row in report.get("declared_auth_changes", []):
-        before = row["previous"].replace("_", " ")
-        now = row["current"].replace("_", " ")
-        print(
-            f"Declared authentication changed for {row['method']} path item "
-            f"{row['path_item']} — {before} to {now} "
-            f"(previous path item {row['previous_path_item']})."
-        )
-    for field, count in report["omitted"].items():
-        print(f"{field} — {count} additional rows omitted.")
-
-
-def run(args):
+def _comparison_scope(args):
     bundles = args.bundle
     if (
         not (bundles or args.har or args.openapi or args.request_log)
         or len(bundles) + len(args.previous_bundle) > 16
     ):
-        print("Supply a HAR, an OpenAPI file or up to 16 shipped bundle files.")
-        return 2
+        raise ValueError(
+            "Supply a HAR, an OpenAPI file or up to 16 shipped bundle files."
+        )
     if (args.previous_openapi or args.server_openapi) and not args.openapi:
-        print("API comparisons require --openapi.")
-        return 2
+        raise ValueError("API comparisons require --openapi.")
     if args.previous_bundle and not bundles:
-        print("Earlier bundles require a current --bundle.")
-        return 2
+        raise ValueError("Earlier bundles require a current --bundle.")
     if args.previous_har and not args.har:
-        print("An earlier HAR requires --har.")
-        return 2
+        raise ValueError("An earlier HAR requires --har.")
     scope = None
     if args.request_log:
         service = (args.service or "").split("/")
@@ -483,18 +412,16 @@ def run(args):
             or len(service) != 2
             or not all(IDENTIFIER.fullmatch(part) for part in service)
         ):
-            print("A request log requires --project ID and --service REGION/NAME.")
-            return 2
+            raise ValueError(
+                "A request log requires --project ID and --service REGION/NAME."
+            )
         if not args.openapi:
-            print("Comparing service requests requires --openapi.")
-            return 2
+            raise ValueError("Comparing service requests requires --openapi.")
         scope = (args.project, *service)
     elif args.project is not None or args.service is not None:
-        print("Use --project and --service with --request-log.")
-        return 2
+        raise ValueError("Use --project and --service with --request-log.")
     if (args.har or args.request_log) and args.openapi and not args.api_base:
-        print("Comparing requests with a specification requires --api-base.")
-        return 2
+        raise ValueError("Comparing requests with a specification requires --api-base.")
     base = None
     if args.api_base:
         try:
@@ -506,31 +433,68 @@ def run(args):
                 raise ValueError
             base = (origin, path.rstrip("/"))
         except ValueError:
-            print("Use an HTTP(S) API base without user info, query or fragment.")
-            return 2
+            raise ValueError(
+                "Use an HTTP(S) API base without user info, query or fragment."
+            ) from None
+    return scope, base
+
+
+def _compare_specs(artifacts, sources, base):
+    """Compare each available observation with the published API contract."""
+    if "openapi" not in artifacts:
+        return {}
+    comparisons = {}
+    paths = artifacts["openapi"]
+    supported = not sources["openapi"]["gaps"]
+    if "har" in artifacts:
+        comparisons.update(
+            _inventory(paths, artifacts["har"], base, sources["har"], supported)
+        )
+    if "request_log" in artifacts:
+        comparisons.update(
+            _inventory(
+                paths,
+                artifacts["request_log"],
+                base,
+                sources["request_log"],
+                supported,
+                service_log=True,
+            )
+        )
+    for source, field in (
+        ("previous_openapi", "declared_auth_changes"),
+        ("server_openapi", "server_operations_missing_from_published"),
+    ):
+        if source in artifacts:
+            comparisons[field] = _compare(
+                paths, artifacts[source], source == "previous_openapi", supported
+            )
+    return comparisons
+
+
+def _analyze(args, scope, base):
     sources = {}
     origins = defaultdict(set)
     config = []
     artifacts = {}
-    files = [(f"bundle_{index}", file) for index, file in enumerate(bundles, 1)]
-    previous_bundles = {
-        f"previous_bundle_{index}": file
-        for index, file in enumerate(args.previous_bundle, 1)
+    current_bundles = {
+        f"bundle_{index}": path for index, path in enumerate(args.bundle, 1)
     }
-    current_bundles = {name for name, _ in files}
-    files.extend(previous_bundles.items())
-    files.extend(
-        (key, getattr(args, key))
-        for key in (
-            "openapi",
-            "server_openapi",
-            "previous_openapi",
-            "har",
-            "previous_har",
-            "request_log",
-        )
-    )
-    for name, file in files:
+    previous_bundles = {
+        f"previous_bundle_{index}": path
+        for index, path in enumerate(args.previous_bundle, 1)
+    }
+    files = {**current_bundles, **previous_bundles}
+    for name in (
+        "openapi",
+        "server_openapi",
+        "previous_openapi",
+        "har",
+        "previous_har",
+        "request_log",
+    ):
+        files[name] = getattr(args, name)
+    for name, file in files.items():
         if file is None:
             continue
         coverage = sources[name] = {"gaps": []}
@@ -561,32 +525,7 @@ def run(args):
         report["request_log_scope"] = dict(
             zip(("project", "region", "service"), scope, strict=True)
         )
-    if "openapi" in artifacts:
-        paths = artifacts["openapi"]
-        supported = not sources["openapi"]["gaps"]
-        if args.har and "har" in artifacts:
-            report.update(
-                _inventory(paths, artifacts["har"], base, sources["har"], supported)
-            )
-        if "request_log" in artifacts:
-            report.update(
-                _inventory(
-                    paths,
-                    artifacts["request_log"],
-                    base,
-                    sources["request_log"],
-                    supported,
-                    service_log=True,
-                )
-            )
-        for source, field in (
-            ("previous_openapi", "declared_auth_changes"),
-            ("server_openapi", "server_operations_missing_from_published"),
-        ):
-            if source in artifacts:
-                report[field] = _compare(
-                    paths, artifacts[source], source == "previous_openapi", supported
-                )
+    report.update(_compare_specs(artifacts, sources, base))
     if args.previous_har and all(
         not sources[key]["gaps"] for key in ("har", "previous_har")
     ):
@@ -596,13 +535,13 @@ def run(args):
             if "har" in seen and "previous_har" not in seen
         )
     if previous_bundles and all(
-        not sources[key]["gaps"] for key in current_bundles.union(previous_bundles)
+        not sources[key]["gaps"]
+        for key in current_bundles.keys() | previous_bundles.keys()
     ):
         report["origins_first_seen_in_current_bundles"] = sorted(
             origin
             for origin, seen in origins.items()
-            if not seen.isdisjoint(current_bundles)
-            and seen.isdisjoint(previous_bundles)
+            if seen.intersection(current_bundles) and seen.isdisjoint(previous_bundles)
         )
     omitted = {}
     for field, entries in list(report.items()):
@@ -610,10 +549,21 @@ def run(args):
             omitted[field] = len(entries) - OUTPUT_LIMIT
             report[field] = entries[:OUTPUT_LIMIT]
     report["omitted"] = omitted
-    complete = not omitted and all(not src["gaps"] for src in sources.values())
-    report["complete"] = complete
+    report["complete"] = not omitted and all(
+        not src["gaps"] for src in sources.values()
+    )
+    return report
+
+
+def run(args):
+    try:
+        scope, base = _comparison_scope(args)
+    except ValueError as exc:
+        print(exc)
+        return 2
+    report = _analyze(args, scope, base)
     if args.json:
         print(json.dumps(report))
     else:
-        _print_review(report)
-    return 0 if complete else 1
+        print_client(report)
+    return 0 if report["complete"] else 1
