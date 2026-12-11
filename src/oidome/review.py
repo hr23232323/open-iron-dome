@@ -4,9 +4,9 @@ import hashlib
 import json
 import os
 import stat
-import tempfile
 
 from oidome import diff
+from oidome.report_file import private_report
 
 
 class StateError(ValueError):
@@ -71,20 +71,12 @@ def _load_baseline(path, scope):
 
 
 def _save_baseline(path, report):
-    data = json.dumps(report).encode("utf-8")
+    # The default JSON encoding escapes non-ASCII, so each character is one byte.
+    data = json.dumps(report)
     if len(data) > diff.MAX_BYTES:
         raise StateError("The new baseline is too large to save.")
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as saved:
-        temporary = saved.name
-        try:
-            saved.write(data)
-            saved.flush()
-            os.fsync(saved.fileno())
-            saved.close()
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+    with private_report(path) as saved:
+        saved.write(data)
 
 
 def run(state_dir, observe, *, repo=None, project=None, services=()):

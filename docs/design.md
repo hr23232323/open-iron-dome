@@ -69,7 +69,7 @@ The access check reports each member that holds a broad role in the project IAM 
 
 All checks share one read of the project IAM policy. In the terminal, `--all-projects` lists each member once with a count of projects. gcloud processes are capped at twice the CPU count, up to 16.
 
-`--json-file PATH` saves the JSON report, one field per line, to a file readable only by its owner, and still prints the text report. An all-projects JSON report can be five times the size of its text, so an agent reads the text and looks up IDs in the file.
+`--json-file PATH` saves an indented JSON report, and the default console output is still the text report. Supply a new path or an existing writable regular file in a writable directory. OIDome writes a private temporary file in that directory and replaces the destination when the write succeeds. The saved report is owner-only, including on replacement. A symbolic link or special file as the destination returns exit 2.
 
 ## Repository evidence
 

@@ -20,6 +20,7 @@ from oidome import (
     scanner,
     watch,
 )
+from oidome.report_file import save_scan_report
 from oidome.terminal.diff import print_diff
 from oidome.terminal.logs import print_logs
 from oidome.terminal.review import print_review, print_scan
@@ -280,11 +281,7 @@ def _run_scan(args, intent_lines, intent_reasons):
         print_scan(report)
     if args.json_file:
         try:
-            args.json_file.parent.mkdir(parents=True, exist_ok=True)
-            # Scan output is sensitive, so a new file is readable by its owner only.
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-            with os.fdopen(os.open(args.json_file, flags, 0o600), "w") as saved:
-                json.dump(report, saved, indent=1)
+            save_scan_report(args.json_file, report)
         except OSError:
             print("Could not write the --json-file.", file=sys.stderr)
             return 2

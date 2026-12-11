@@ -1218,6 +1218,21 @@ def test_json_file_saves_the_report_beside_the_text(monkeypatch, tmp_path, capsy
     assert "Could not write" in capsys.readouterr().err
 
 
+def test_failed_json_write_preserves_the_previous_report(monkeypatch, tmp_path):
+    saved = tmp_path / "report.json"
+    saved.write_text("prior report")
+    stub_gcloud(monkeypatch, (0, [], b""))
+
+    def interrupted_write(report, stream, **kwargs):
+        stream.write("{")
+        raise OSError("simulated interrupted write")
+
+    monkeypatch.setattr(json, "dump", interrupted_write)
+    assert main([*SCAN, "--json-file", str(saved)]) == 2
+    assert saved.read_text() == "prior report"
+    assert list(tmp_path.iterdir()) == [saved]
+
+
 def test_roles_that_can_rewrite_the_project_policy_count_as_broad(monkeypatch, capsys):
     monkeypatch.setenv("COLUMNS", "200")
     app = with_account(service("web", **{"invoker-iam-disabled": "true"}), OWN_ACCOUNT)

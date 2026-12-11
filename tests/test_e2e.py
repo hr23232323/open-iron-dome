@@ -504,6 +504,32 @@ def test_json_file_is_owner_only_and_the_text_report_still_prints(tmp_path):
     assert len(json.loads(saved.read_text())["findings"]) == 7
 
 
+def test_overwriting_a_report_installs_a_private_copy(tmp_path):
+    cloud, _, _ = small_app(tmp_path)
+    saved = cloud.workdir / "scan.json"
+    saved.write_text("old report")
+    saved.chmod(0o644)
+    previous = cloud.workdir / "previous.json"
+    os.link(saved, previous)
+
+    assert cloud.scan(*SCAN_SHOP, "--json-file", "scan.json").exit_code == 0
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert len(json.loads(saved.read_text())["findings"]) == 7
+    assert previous.read_text() == "old report"
+
+
+def test_report_output_rejects_a_symbolic_link(tmp_path):
+    cloud, _, _ = small_app(tmp_path)
+    target = cloud.workdir / "notes"
+    target.write_text("keep this")
+    link = cloud.workdir / "scan.json"
+    link.symlink_to(target)
+
+    result = cloud.scan("--project", "demo-shop", "--json-file", "scan.json")
+    assert result.exit_code == 2
+    assert link.is_symlink() and target.read_text() == "keep this"
+
+
 # The fake itself
 
 READS = {

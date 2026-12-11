@@ -96,6 +96,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 - A saved all-projects baseline must agree with its inventory counts and contain only whole-project reports. A damaged inventory leaves history unavailable until the owner restores the state.
 - Repository history follows the resolved local path. Project and service selections have separate histories. All-projects coverage depends on what the signed-in account can see.
 - Scheduled invocation, notifications and advisory refresh happen outside the CLI. The agent skills include recipes with an owner-chosen cadence.
+- Saved scan reports need owner-only permissions on replacement as well as on first write. Replacing a complete regular file atomically also preserves the previous report if serialization fails.
 
 ### 6. Dependencies
 

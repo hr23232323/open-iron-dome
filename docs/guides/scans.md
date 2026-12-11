@@ -27,6 +27,8 @@ If OIDome reports an unreadable advisory, review the findings it did confirm and
 
 ## Changes over time
 
+Save a snapshot with `oidome scan --project YOUR_PROJECT_ID --json-file before.json`. Use a regular file in a folder you can write to. Reusing the filename replaces the old report once the new one is ready.
+
 ```sh
 oidome review --project YOUR_PROJECT_ID --state-dir ~/.local/state/oidome
 ```
