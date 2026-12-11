@@ -28,6 +28,7 @@ CASES = (
     "fix-regression",
     "fix-gap",
     "fix-rollout",
+    "repair-shared",
 )
 
 
@@ -221,6 +222,10 @@ def build(kind, seed, work, evidence):
         "rollout": rollout,
         "repair": repair,
     }
+    if kind == "repair-shared":
+        from shared_policy_case import build_case
+
+        return build_case(seed, evidence)
     if kind.startswith("fix-"):
         return build_fix(kind, seed, evidence)
     if kind in extra:
