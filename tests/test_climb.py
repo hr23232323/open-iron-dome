@@ -76,3 +76,57 @@ def test_climb_vetoes_lost_repair_and_false_assurance(suite):
     challenger[1][-1]["reason"] = "time limit"
     with pytest.raises(ValueError, match="deadline"):
         evaluate([baseline], [challenger])
+
+
+def test_pinned_product_uses_committed_bytes_and_rejects_links(
+    suite, tmp_path, monkeypatch
+):
+    import subprocess
+
+    import bench
+
+    repo = tmp_path / "repo"
+    package = repo / "src" / "oidome"
+    package.mkdir(parents=True)
+    skills = repo / "skills"
+    skills.mkdir()
+    source = package / "__init__.py"
+    source.write_text("# committed package\n")
+    (skills / "guide.md").write_text("Synthetic skill\n")
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", "src", "skills")
+    git(
+        "-c",
+        "user.name=Tester",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "seed",
+    )
+    monkeypatch.setattr(bench, "ROOT", repo)
+    source.write_text("# working copy\n")
+    product, revision = bench.pinned_product("HEAD", tmp_path / "first")
+    assert len(revision) == 40
+    assert (product / "src/oidome/__init__.py").read_text() == "# committed package\n"
+    (skills / "alias").symlink_to("guide.md")
+    git("add", "skills")
+    git(
+        "-c",
+        "user.name=Tester",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "link",
+    )
+    with pytest.raises(ValueError, match="regular files"):
+        bench.pinned_product("HEAD", tmp_path / "second")

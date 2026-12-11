@@ -11,6 +11,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -126,10 +127,48 @@ def grade(answer, truth, incomplete, verify_repair=None, *, files=(), aliases=No
     return result
 
 
-def prepare_tools(work):
+def pinned_product(ref, work):
+    """Read a local Git commit without checking it out or changing the repository."""
+    git = ["git", "-C", str(ROOT)]
+    commit = subprocess.check_output(
+        [*git, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
+        text=True,
+    ).strip()
+    product = work / "product"
+    with tempfile.TemporaryFile() as stream:
+        subprocess.run(
+            [*git, "archive", commit, "src/oidome", "skills"], stdout=stream, check=True
+        )
+        if stream.tell() > 64 * 1024 * 1024:
+            raise ValueError("Product archive exceeds the size limit.")
+        stream.seek(0)
+        with tarfile.open(fileobj=stream, mode="r:") as archive:
+            for item in archive:
+                if item.isdir():
+                    continue
+                path = Path(item.name)
+                if (
+                    not item.isfile()
+                    or path.is_absolute()
+                    or ".." in path.parts
+                    or not (
+                        item.name.startswith("src/oidome/")
+                        or item.name.startswith("skills/")
+                    )
+                ):
+                    raise ValueError("Expected regular files in the pinned product.")
+                dest = product / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(item) as src, dest.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                dest.chmod(0o755 if item.mode & 0o111 else 0o644)
+    return product, commit
+
+
+def prepare_tools(work, product=ROOT):
     kit = work / "kit"
     shutil.copytree(
-        ROOT / "src/oidome",
+        product / "src/oidome",
         kit / "oidome",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
@@ -417,6 +456,9 @@ def main():
     parser.add_argument(
         "--holdout", type=Path, help="Private declarative synthetic case pack"
     )
+    parser.add_argument(
+        "--product-ref", help="Use package and skills from a local Git reference."
+    )
     parser.add_argument("--image", default="python:3.13-bookworm")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cases", nargs="+", metavar="CASE")
@@ -465,8 +507,11 @@ def main():
     rows = []
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        kit = prepare_tools(work)
-        shutil.copytree(ROOT / "skills", work / "skills")
+        product = ROOT
+        if args.product_ref:
+            product, args.product_ref = pinned_product(args.product_ref, work)
+        kit = prepare_tools(work, product)
+        shutil.copytree(product / "skills", work / "skills")
         shutil.copytree(ROOT / "tests/fake_gcloud", work / "fake")
         save_metadata(args, image, commit, kit)
 
