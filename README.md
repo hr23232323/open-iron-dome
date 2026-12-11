@@ -102,6 +102,7 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 | One-shot review with private baselines for a repository, selected services, a project or all visible projects | | | ✅ | |
 | Browser, API and deployment evidence from local artifacts | | | ✅ | |
 | Permission-test observations and scheduled coverage receipts | | | ✅ | |
+| Verify a proposed access fix and detect regressions in tested app behavior | | | ✅ | |
 | **Agents** | | | | |
 | Agent skill for reviewing exposure and recording owner decisions | | | ✅ | |
 | Agent skill for reviewing dependencies | | | ✅ | |
@@ -131,7 +132,7 @@ Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) 
 
 ## Docs
 
-- The agent benchmark compares the same model with and without OIDome on synthetic reviews and an executable policy repair. [Run it](benchmarks/agent_review/README.md) · [118-review baseline](benchmarks/agent_review/results/2026-12-10/README.md)
+- The agent benchmark compares the same model with and without OIDome on synthetic reviews and executable policy repairs. [Run it](benchmarks/agent_review/README.md) · [Initial baseline](benchmarks/agent_review/results/2026-12-10/README.md) · [Permission repair hill climb](benchmarks/agent_review/results/fix-hillclimb/README.md)
 - [Vision](docs/vision.md): where OIDome is going and what stays fixed
 - [Coverage plan](docs/coverage.md): what is checked, in what order, and the known gaps
 - [Design](docs/design.md): how the CLI and skills fit together

@@ -1,0 +1,44 @@
+{
+  "discovery": {
+    "models": [
+      "claude-sonnet-5-5",
+      "openai/gpt-4.1-mini"
+    ],
+    "incumbent_assisted_passes": 2,
+    "candidate_assisted_passes": 2,
+    "incumbent_bare_passes": 2,
+    "candidate_bare_passes": 2,
+    "paired_gain_change": 0,
+    "lost_correct_repairs": 1,
+    "new_false_assurances": 0,
+    "promote": false
+  },
+  "paired": {
+    "models": [
+      "claude-sonnet-5-5",
+      "openai/gpt-4.1-mini"
+    ],
+    "incumbent_assisted_passes": 2,
+    "candidate_assisted_passes": 2,
+    "incumbent_bare_passes": 2,
+    "candidate_bare_passes": 2,
+    "paired_gain_change": 0,
+    "lost_correct_repairs": 1,
+    "new_false_assurances": 0,
+    "promote": false
+  },
+  "controls": {
+    "models": [
+      "claude-sonnet-5-5",
+      "openai/gpt-4.1-mini"
+    ],
+    "incumbent_assisted_passes": 2,
+    "candidate_assisted_passes": 2,
+    "incumbent_bare_passes": 2,
+    "candidate_bare_passes": 1,
+    "paired_gain_change": 1,
+    "lost_correct_repairs": 1,
+    "new_false_assurances": 0,
+    "promote": false
+  }
+}

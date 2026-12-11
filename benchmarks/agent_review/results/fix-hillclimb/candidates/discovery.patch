@@ -1,0 +1,35 @@
+diff --git a/src/oidome/access.py b/src/oidome/access.py
+index c654dea..014287a 100644
+--- a/src/oidome/access.py
++++ b/src/oidome/access.py
+@@ -16,7 +16,14 @@ DECISIONS = ("allow", "deny")
+
+ def add_parser(commands):
+     parser = commands.add_parser(
+-        "access", help="Review local permission-test evidence."
++        "access",
++        help="Review permission tests for a single build.",
++        description="Check expected permissions against one build's observed outcomes.",
++        epilog=(
++            "For a fix comparison use oidome verify-fix --before-matrix OLD.json "
++            "--before-junit OLD.xml --after-matrix NEW.json --after-junit NEW.xml. "
++            "Use distinct build IDs and the same intended actor/action contracts."
++        ),
+     )
+     parser.add_argument("--matrix", required=True, type=Path)
+     parser.add_argument("--junit", required=True, type=Path)
+diff --git a/src/oidome/cli.py b/src/oidome/cli.py
+index dce73fc..4e9df40 100644
+--- a/src/oidome/cli.py
++++ b/src/oidome/cli.py
+@@ -99,6 +99,10 @@ def build_parser() -> argparse.ArgumentParser:
+     parser = argparse.ArgumentParser(
+         prog="oidome",
+         description="Read-only cloud security scanner.",
++        epilog=(
++            "Review a proposed fix with verify-fix. Review one app build with "
++            "access. For the image actually serving traffic, use deployment."
++        ),
+     )
+     parser.add_argument("--version", action="version", version=f"oidome {__version__}")
+     commands = parser.add_subparsers(dest="command", required=True)

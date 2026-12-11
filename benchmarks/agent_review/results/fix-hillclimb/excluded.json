@@ -1,0 +1,16 @@
+[
+  {
+    "model": "openai/gpt-4.1-mini",
+    "pairs": 2,
+    "product_cli_sha256": "a6860cd48c4a0f198c29242fe5381e136abdf95c70342fd4ad6675bfcec9673f",
+    "protocol_sha256": "bf2bf04a0acde81ffa31b0a3c28290e0dfa37cd931e0ef08c101e3508052e0e1",
+    "reason": "CLI startup NameError: fix_review was referenced before it was imported."
+  },
+  {
+    "model": "openai/gpt-4.1",
+    "pairs": 2,
+    "product_cli_sha256": "a6860cd48c4a0f198c29242fe5381e136abdf95c70342fd4ad6675bfcec9673f",
+    "protocol_sha256": "bf2bf04a0acde81ffa31b0a3c28290e0dfa37cd931e0ef08c101e3508052e0e1",
+    "reason": "CLI startup NameError: fix_review was referenced before it was imported."
+  }
+]

@@ -68,3 +68,5 @@ oidome verify-fix --before-matrix old/matrix.json --before-junit old/checks.xml 
 The two run IDs must differ. OIDome joins observations by case ID and checks the actor, action and expected outcome against the earlier contract. It counts previously working checks that still work, lists corrections, and flags new or persistent failures. A removed check, changed contract, ambiguous observation or skipped test leaves that comparison open.
 
 Exit 0 requires at least one observed correction and complete matching behavior across the supplied matrices. Exit 1 holds the change for review. Exit 2 means invalid arguments or an unreadable matrix. The verdict covers tested behavior in the two named builds. A deployed fix additionally needs evidence that the tested artifact serves the intended traffic.
+
+To try the command from a checkout, generate a synthetic before/after pair with `uv run python benchmarks/agent_review/example.py fix-regression --seed 431 --out /tmp/oidome-fix-demo`. Run the example command above from that new directory. The expected result contains one corrected check and one regression.

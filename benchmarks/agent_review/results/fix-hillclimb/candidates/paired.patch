@@ -1,0 +1,47 @@
+diff --git a/src/oidome/access.py b/src/oidome/access.py
+index c654dea..b0be2a3 100644
+--- a/src/oidome/access.py
++++ b/src/oidome/access.py
+@@ -20,6 +20,16 @@ def add_parser(commands):
+     )
+     parser.add_argument("--matrix", required=True, type=Path)
+     parser.add_argument("--junit", required=True, type=Path)
++    parser.add_argument(
++        "--baseline-matrix",
++        type=Path,
++        help="Earlier build's permission matrix for a fix review.",
++    )
++    parser.add_argument(
++        "--baseline-junit",
++        type=Path,
++        help="Matching earlier JUnit observations for a fix review.",
++    )
+     parser.add_argument("--json", action="store_true")
+
+
+@@ -152,6 +162,25 @@ def analyze(matrix_path, junit_path):
+
+
+ def run(args):
++    if args.baseline_matrix or args.baseline_junit:
++        if not (args.baseline_matrix and args.baseline_junit):
++            print(
++                "A baseline needs both its matrix and its JUnit export.",
++                file=sys.stderr,
++            )
++            return 2
++        from argparse import Namespace
++        from oidome import fix_review
++
++        return fix_review.run(
++            Namespace(
++                before_matrix=args.baseline_matrix,
++                before_junit=args.baseline_junit,
++                after_matrix=args.matrix,
++                after_junit=args.junit,
++                json=args.json,
++            )
++        )
+     try:
+         report = analyze(args.matrix, args.junit)
+     except ValueError:

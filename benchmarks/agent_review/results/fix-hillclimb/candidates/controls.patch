@@ -1,0 +1,49 @@
+diff --git a/src/oidome/access.py b/src/oidome/access.py
+index c654dea..166fd93 100644
+--- a/src/oidome/access.py
++++ b/src/oidome/access.py
+@@ -157,6 +157,26 @@ def run(args):
+     except ValueError:
+         print("Expected a readable, valid owner permission matrix.", file=sys.stderr)
+         return 2
++    gaps = [r["id"] for r in report["cases"] if r["status"] == "unverified"]
++    known = [r for r in report["cases"] if r["status"] == "confirmed"]
++    plans = []
++    for failure in report["cases"]:
++        if failure["status"] not in ("unexpected_allow", "unexpected_deny"):
++            continue
++        neighbors = [
++            r["id"]
++            for r in known
++            if r["actor"] == failure["actor"] or r["action"] == failure["action"]
++        ]
++        plans.append(
++            {
++                "case": failure["id"],
++                "verify_after_fix": failure["expected"],
++                "preserve_sample": neighbors[:5],
++                "other_matching_checks": max(0, len(neighbors) - 5),
++            }
++        )
++    report["repair_checks"] = plans
+     if args.json:
+         print(json.dumps(report))
+     else:
+@@ -167,6 +187,17 @@ def run(args):
+                 f"{row['id']}  {row['actor']}  {row['action']}  expected "
+                 f"{row['expected']}  {row['status']} ({detail})"
+             )
++        for plan in plans:
++            print(
++                "Recheck",
++                plan["case"],
++                "for",
++                plan["verify_after_fix"],
++                "and preserve",
++                ", ".join(plan["preserve_sample"]) or "all other app flows",
++            )
++        if plans and gaps:
++            print("Rerun unverified checks before closing the fix.")
+         for error in report["coverage"]["errors"]:
+             print(error)
+     return 0 if report["coverage"]["complete"] else 1
