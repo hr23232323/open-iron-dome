@@ -88,3 +88,97 @@ def test_watch_replays_missing_then_recovered_slot(tmp_path):
     complete = cli(*args)
     assert complete.returncode == 0, complete.stderr
     assert json.loads(complete.stdout)["gaps"] == []
+
+
+def test_verify_fix_catches_a_regression_in_executed_app_behavior(tmp_path):
+    # Two routes share an access rule. Their legitimate cross-tenant flows differ.
+    app = tmp_path / "test_synthetic_app.py"
+    app.write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        "import pytest\n"
+        "settings = json.loads(Path('policy.json').read_text())\n"
+        "def visible(route, owns):\n"
+        "    scope = settings['grants'][settings['routes'][route]]\n"
+        "    return scope == 'all' or owns\n"
+        "@pytest.mark.parametrize('route,owns', "
+        "[('report',False),('report',True),('catalog',False)])\n"
+        "def test_observe(route, owns, record_property):\n"
+        "    record_property('oidome.run', settings['run'])\n"
+        "    record_property('oidome.case', f'{route}-{int(owns)}')\n"
+        "    observed = 'allow' if visible(route, owns) else 'deny'\n"
+        "    record_property('oidome.observed', observed)\n"
+    )
+    for run, report_rule, catalog_rule in (
+        ("original", "public", "public"),
+        ("overcorrected", "tenant", "tenant"),
+        ("corrected", "tenant", "public"),
+    ):
+        (tmp_path / "policy.json").write_text(
+            json.dumps(
+                {
+                    "run": run,
+                    "routes": {"report": report_rule, "catalog": catalog_rule},
+                    "grants": {"public": "all", "tenant": "own"},
+                }
+            )
+        )
+        (tmp_path / f"{run}.json").write_text(
+            json.dumps(
+                {
+                    "run": run,
+                    "cases": [
+                        {
+                            "id": name,
+                            "actor": "member",
+                            "action": name,
+                            "expected": expected,
+                        }
+                        for name, expected in (
+                            ("report-0", "deny"),
+                            ("report-1", "allow"),
+                            ("catalog-0", "allow"),
+                        )
+                    ],
+                }
+            )
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                app.name,
+                "-o",
+                "junit_family=xunit1",
+                f"--junitxml={run}.xml",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    for run, verdict, exit_code in (
+        ("overcorrected", "needs_changes", 1),
+        ("corrected", "verified_for_matrix", 0),
+    ):
+        result = cli(
+            "verify-fix",
+            "--before-matrix",
+            tmp_path / "original.json",
+            "--before-junit",
+            tmp_path / "original.xml",
+            "--after-matrix",
+            tmp_path / f"{run}.json",
+            "--after-junit",
+            tmp_path / f"{run}.xml",
+            "--json",
+        )
+        assert result.returncode == exit_code
+        review = json.loads(result.stdout)
+        assert review["verdict"] == verdict
+        statuses = {row["id"]: row["status"] for row in review["cases"]}
+        assert statuses["report-0"] == "corrected"
+        assert (statuses.get("catalog-0") == "regression") == (run == "overcorrected")
