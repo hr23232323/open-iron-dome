@@ -33,12 +33,13 @@ oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/s
 - **`logs`** reviews up to two local request-log exports for one service. It flags successful responses to secret and admin paths for verification, counts probes, and reports sources reaching eight distinct missing paths within 60 seconds.
 - **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
 
-Four commands review evidence you already have locally:
+These commands review evidence you already have locally:
 
 | Command | Owner question |
 |---|---|
 | [`oidome client`](docs/client.md) | Which hosts appeared in the shipped build or browser session? Which API operations or authentication declarations changed? |
 | [`oidome access`](docs/watch-access.md#check-a-permission-matrix) | Did this build enforce the intended permissions for each tested actor and tenant? |
+| [`oidome verify-fix`](docs/watch-access.md#verify-a-proposed-permission-fix) | Did the new build correct the permission failure and preserve previously working behavior? |
 | [`oidome deployment`](docs/deployment.md) | Which identity and image serve each traffic allocation, and which supplied network, grant, or vulnerability records match? |
 | [`oidome watch`](docs/watch-access.md#check-a-scheduled-review) | Which scheduled reviews or parts of a log window lack a complete receipt? |
 

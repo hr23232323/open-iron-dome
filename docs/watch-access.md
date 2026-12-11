@@ -57,3 +57,14 @@ For `--kind logs`, the collection job records its exact requested query bounds, 
 ```
 
 A verified zero-row export can cover a query interval. A malformed or partial export cannot. Overlapping successful exports for the same slot cover their union. In this example the second half of the hour remains unverified. The scheduler's assertion about its export, selected scope and filter is part of the evidence. The command reads at most 2 MiB of receipts and checks up to 4,096 slots. Exit 0 means all slots have supporting evidence, exit 1 flags gaps or unusable receipts, and exit 2 indicates an invalid schedule.
+
+## Verify a proposed permission fix
+
+```sh
+oidome verify-fix --before-matrix old/matrix.json --before-junit old/checks.xml \
+  --after-matrix new/matrix.json --after-junit new/checks.xml --json
+```
+
+The two run IDs must differ. OIDome joins observations by case ID and checks the actor, action and expected outcome against the earlier contract. It counts previously working checks that still work, lists corrections, and flags new or persistent failures. A removed check, changed contract, ambiguous observation or skipped test leaves that comparison open.
+
+Exit 0 requires at least one observed correction and complete matching behavior across the supplied matrices. Exit 1 holds the change for review. Exit 2 means invalid arguments or an unreadable matrix. The verdict covers tested behavior in the two named builds. A deployed fix additionally needs evidence that the tested artifact serves the intended traffic.

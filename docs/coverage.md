@@ -2,6 +2,8 @@
 
 OIDome grows one area at a time, in the order below. An area is done when it has run on real projects, the review skill covers it, and its known gaps are listed here. Gaps found along the way are written down first and fixed in order, not as they come up.
 
+The access reviewer checks one build at a time. A verified correction requires matching before and after observations for the same permission contract, including previously working app behavior. A passing build and a serving image are separate evidence.
+
 ## Order
 
 | # | Area | Stage | The question it answers |
