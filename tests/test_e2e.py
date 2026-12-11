@@ -2076,6 +2076,25 @@ def kev_scan(repo, data, *args, code=0):
     )
 
 
+def test_advisory_with_malformed_package_keeps_its_valid_matches(kev_project):
+    repo, data = kev_project
+    path = data / "CVE-2099-0102.json"
+    record = json.loads(path.read_text())
+    record["affected"][:0] = [
+        {"package": {"ecosystem": "PyPI", "name": []}},
+        {"package": {"ecosystem": {}, "name": "demo-direct"}},
+    ]
+    path.write_text(json.dumps(record))
+
+    report = kev_scan(repo, data, code=1)
+    assert report["coverage"]["status"] == "incomplete"
+    assert report["coverage"]["errors"] == [
+        {"resource": "advisory data", "reason": "1 record could not be parsed."}
+    ]
+    assert len(report["findings"]) == 4
+    assert any(f["evidence"]["advisory"] == record["id"] for f in report["findings"])
+
+
 def test_known_exploitation_orders_findings_without_changing_severity(kev_project):
     repo, data = kev_project
     report = kev_scan(repo, data)

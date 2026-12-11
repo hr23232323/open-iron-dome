@@ -283,10 +283,11 @@ def scan_repo(
                 continue
             errors.append({"resource": "advisory data", "reason": reason})
         if unreadable:
+            noun = "record" if unreadable == 1 else "records"
             errors.append(
                 {
                     "resource": "advisory data",
-                    "reason": f"{unreadable} records could not be parsed.",
+                    "reason": f"{unreadable} {noun} could not be parsed.",
                 }
             )
     except (OSError, zipfile.BadZipFile):

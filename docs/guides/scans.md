@@ -23,6 +23,8 @@ oidome scan --repo . --advisories ~/.cache/oidome/advisories
 
 Start with locked versions marked `[KEV]`. The advisory matches a vulnerability with documented exploitation. The report also identifies tracked secret-file paths. Keep the report private. [Agent matching and freshness rules](../agents/scans.md#dependencies-and-tracked-secrets)
 
+If OIDome reports an unreadable advisory, review the findings it did confirm and refresh the advisory data before closing the scan.
+
 ## Changes over time
 
 ```sh

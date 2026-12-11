@@ -103,6 +103,7 @@ Each member that holds a broad role on the project is a finding, whether a perso
 
 - The `oidome` command does not download advisory data. The dependency skill's script does, a whole ecosystem at a time (224 MB for npm). Asking an advisory API instead is a later, opt-in idea: see [next-wave.md](next-wave.md).
 - Data older than 7 days makes coverage incomplete. Data a few days old still misses the newest advisories.
+- A malformed package identity inside an OSV record leaves coverage incomplete. Other valid entries in the same record can still establish a match.
 - `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `Pipfile.lock` and lockfiles of other languages are named as unread, not parsed.
 - Only npm and PyPI packages are matched.
 - The npm reader selects a v2/v3 lockfile per project. An exact npm release in the project's `packageManager` declaration establishes whether npm 7–11 prefer `npm-shrinkwrap.json` or npm 12 ignores it. If shrinkwrap is present and selection cannot be established, or npm 12 has only shrinkwrap, coverage is incomplete. A lone `package-lock.json` is still read. OIDome does not infer npm versions from ranges, lockfile versions, or the scanner's environment. The selection benchmark uses different synthetic versions of the same dependency in the two files. [npm 11 precedence](https://docs.npmjs.com/cli/v11/configuring-npm/npm-shrinkwrap-json/) · [npm 12 change](https://github.com/npm/cli/pull/9262)

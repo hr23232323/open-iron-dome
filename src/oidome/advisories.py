@@ -112,6 +112,17 @@ def _in_range(ecosystem, version_key, events):
     return affected
 
 
+def _package_key(entry):
+    """Read the ecosystem and normalized package name from an affected entry."""
+    package = entry.get("package") if isinstance(entry, dict) else None
+    if not isinstance(package, dict):
+        return None
+    ecosystem, name = package.get("ecosystem"), package.get("name")
+    if not isinstance(ecosystem, str) or not isinstance(name, str):
+        return None
+    return ecosystem, pypi_name(name) if ecosystem == "PyPI" else name
+
+
 def affects(record, ecosystem, name, version):
     """Say whether a record covers this package version.
 
@@ -121,13 +132,7 @@ def affects(record, ecosystem, name, version):
     version_key = sort_key(ecosystem, version)
     hit, unknown, fixed = False, False, set()
     for entry in record.get("affected", []):
-        package = entry.get("package") if isinstance(entry, dict) else None
-        if not isinstance(package, dict) or package.get("ecosystem") != ecosystem:
-            continue
-        listed = package.get("name")
-        if not isinstance(listed, str):
-            continue
-        if (pypi_name(listed) if ecosystem == "PyPI" else listed) != name:
+        if _package_key(entry) != (ecosystem, name):
             continue
         versions = entry.get("versions", [])
         if not isinstance(versions, list):
@@ -223,20 +228,27 @@ def load(path, wanted):
         affected = record.get("affected")
         if not isinstance(affected, list):
             continue
-        usable = not record.get("withdrawn")
-        kept = False
+        wanted_record = False
+        malformed = False
         for entry in affected:
-            package = entry.get("package") if isinstance(entry, dict) else None
-            if not isinstance(package, dict):
+            if not isinstance(entry, dict):
+                malformed = True
                 continue
-            ecosystem, name = package.get("ecosystem"), package.get("name")
+            if "package" not in entry:
+                continue
+            key = _package_key(entry)
+            if key is None:
+                malformed = True
+                continue
+            ecosystem, _ = key
             if ecosystem in ECOSYSTEMS:
                 covered[ecosystem] = max(covered.get(ecosystem, ""), modified)
-            if isinstance(name, str) and ecosystem == "PyPI":
-                name = pypi_name(name)
-            if usable and not kept and (ecosystem, name) in wanted:
-                records.append(record)
-                kept = True
+            if key in wanted:
+                wanted_record = True
+        if malformed:
+            unreadable += 1
+        if wanted_record and not record.get("withdrawn"):
+            records.append(record)
     return records, total, unreadable, newest or None, covered
 
 
@@ -272,105 +284,93 @@ def _name_for(ids):
     return min(ids)
 
 
-def match(packages, records, kev_index=None):
-    """Return (findings, records that could not be evaluated).
+def _matching_groups(package, records, unknown):
+    """Merge matching advisories that share aliases for this installed version."""
+    ecosystem, name, version = package["ecosystem"], package["name"], package["version"]
+    groups = []
+    seen = set()
+    for record in records:
+        if record["id"] in seen:
+            continue
+        seen.add(record["id"])
+        hit, fixed = affects(record, ecosystem, name, version)
+        if hit is None:
+            unknown.add(record["id"])
+        if not hit:
+            continue
+        ids = _ids(record)
+        merged = {"ids": ids, "records": [record], "fixed": set(fixed)}
+        overlaps = [group for group in groups if group["ids"] & ids]
+        for group in overlaps:
+            groups.remove(group)
+            merged["ids"].update(group["ids"])
+            merged["fixed"].update(group["fixed"])
+            merged["records"].extend(group["records"])
+        groups.append(merged)
+    return groups
 
-    Databases republish each other's advisories under their own IDs. Records that
-    name each other as aliases become one finding.
-    """
+
+def _finding(package, group, kev_index):
+    ecosystem, name, version = package["ecosystem"], package["name"], package["version"]
+    resource = f"{package['lockfile']}/{ecosystem}/{name}@{version}"
+    advisory = _name_for(group["ids"])
+    malicious = any(item.startswith("MAL-") for item in group["ids"])
+    rule = MALICIOUS_RULE if malicious else VULNERABLE_RULE
+    levels = [_severity(record) for record in group["records"]]
+    severity = next((level for level in SEVERITY_ORDER if level in levels), "medium")
+    fixed = sorted(group["fixed"], key=lambda value: sort_key(ecosystem, value))
+    if malicious:
+        next_step = (
+            "Remove this version now. Treat every secret it could read "
+            "as exposed and rotate it."
+        )
+    elif fixed:
+        next_step = f"Upgrade {name} to {fixed[0]} or later."
+    else:
+        next_step = (
+            "No fixed version is published. Check whether the project "
+            "uses the affected part, or replace the package."
+        )
+    records_by_id = sorted(group["records"], key=lambda record: record["id"])
+    summaries = (_clean(record.get("summary")) for record in records_by_id)
+    return {
+        "id": f"{rule}:{resource}/{advisory}",
+        "rule": rule,
+        "provider": "repo",
+        "resource": resource,
+        # An advisory with no stated severity still needs a look.
+        "severity": "high" if malicious else severity,
+        "evidence": {
+            "ecosystem": ecosystem,
+            "package": name,
+            "version": version,
+            "lockfile": package["lockfile"],
+            "direct": package["direct"],
+            "dev": package["dev"],
+            "required_by": package["required_by"],
+            "advisory": advisory,
+            "advisories": sorted(group["ids"]),
+            "exploitation": kev.exploitation(group["ids"], malicious, kev_index),
+            "summary": next((summary for summary in summaries if summary), None),
+            "fixed_in": fixed,
+        },
+        "next_step": next_step,
+    }
+
+
+def match(packages, records, kev_index=None):
+    """Match installed versions to advisories and return any unevaluated record IDs."""
     by_package = {}
     for record in records:
         for entry in record.get("affected", []):
-            package = entry.get("package") if isinstance(entry, dict) else None
-            if isinstance(package, dict) and isinstance(package.get("name"), str):
-                name = package["name"]
-                if package.get("ecosystem") == "PyPI":
-                    name = pypi_name(name)
-                by_package.setdefault((package.get("ecosystem"), name), []).append(
-                    record
-                )
-    findings, unknown = [], set()
+            key = _package_key(entry)
+            if key is not None:
+                by_package.setdefault(key, []).append(record)
+
+    findings = []
+    unknown = set()
     for package in packages:
-        ecosystem, name, version = (
-            package["ecosystem"],
-            package["name"],
-            package["version"],
-        )
-        groups = []  # each: {"ids": set, "records": list, "fixed": set}
-        seen = set()
-        for record in by_package.get((ecosystem, name), []):
-            if record["id"] in seen:
-                continue
-            seen.add(record["id"])
-            hit, fixed = affects(record, ecosystem, name, version)
-            if hit is None:
-                unknown.add(record["id"])
-            if not hit:
-                continue
-            ids = _ids(record)
-            merged = {"ids": ids, "records": [record], "fixed": set(fixed)}
-            for group in [group for group in groups if group["ids"] & ids]:
-                groups.remove(group)
-                for field in ("ids", "fixed"):
-                    merged[field] |= group[field]
-                merged["records"] += group["records"]
-            groups.append(merged)
-        resource = f"{package['lockfile']}/{ecosystem}/{name}@{version}"
-        for group in groups:
-            advisory = _name_for(group["ids"])
-            malicious = any(item.startswith("MAL-") for item in group["ids"])
-            rule = MALICIOUS_RULE if malicious else VULNERABLE_RULE
-            levels = [_severity(record) for record in group["records"]]
-            known = [level for level in SEVERITY_ORDER if level in levels]
-            fixed = sorted(group["fixed"], key=lambda value: sort_key(ecosystem, value))
-            if malicious:
-                next_step = (
-                    "Remove this version now. Treat every secret it could read "
-                    "as exposed and rotate it."
-                )
-            elif fixed:
-                next_step = f"Upgrade {name} to {fixed[0]} or later."
-            else:
-                next_step = (
-                    "No fixed version is published. Check whether the project "
-                    "uses the affected part, or replace the package."
-                )
-            findings.append(
-                {
-                    "id": f"{rule}:{resource}/{advisory}",
-                    "rule": rule,
-                    "provider": "repo",
-                    "resource": resource,
-                    # An advisory with no stated severity still needs a look.
-                    "severity": "high" if malicious else (known or ["medium"])[0],
-                    "evidence": {
-                        "ecosystem": ecosystem,
-                        "package": name,
-                        "version": version,
-                        "lockfile": package["lockfile"],
-                        "direct": package["direct"],
-                        "dev": package["dev"],
-                        "required_by": package["required_by"],
-                        "advisory": advisory,
-                        "advisories": sorted(group["ids"]),
-                        "exploitation": kev.exploitation(
-                            group["ids"], malicious, kev_index
-                        ),
-                        "summary": next(
-                            filter(
-                                None,
-                                (
-                                    _clean(record.get("summary"))
-                                    for record in sorted(
-                                        group["records"], key=lambda r: r["id"]
-                                    )
-                                ),
-                            ),
-                            None,
-                        ),
-                        "fixed_in": fixed,
-                    },
-                    "next_step": next_step,
-                }
-            )
+        candidates = by_package.get((package["ecosystem"], package["name"]), [])
+        for group in _matching_groups(package, candidates, unknown):
+            findings.append(_finding(package, group, kev_index))
     return findings, sorted(unknown)
