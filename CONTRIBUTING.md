@@ -4,6 +4,8 @@
 
 OIDome is early, so expect things to move and break.
 
+To follow a scan through the code, start at [the CLI](src/oidome/cli.py), follow the selected scope into [the scanner](src/oidome/scanner.py), then open the matching [terminal view](src/oidome/terminal/). To change a finding, start with its check. To change how a finding reads on screen, start with its view.
+
 - **Open an issue before a large change.** Small fixes can go straight to a PR.
 - **Keep PRs small.** One change each.
 - **Run the checks first.** The commands are in [AGENTS.md](AGENTS.md#commands).

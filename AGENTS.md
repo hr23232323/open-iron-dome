@@ -34,7 +34,7 @@ Code lives in `src/oidome/`:
 - `deps.py` reads lockfiles. `advisories.py` matches versions against advisory records. Neither touches the network.
 - `scanner.py` runs the checks for a project, all projects or a repository and applies recorded decisions.
 - `diff.py` compares two saved reports.
-- `cli.py` parses arguments and prints the report.
+- `cli.py` routes commands. The `terminal/` package formats cloud, repository and diff reports for people.
 
 Tests live in `tests/`. Everything in them is made up:
 
