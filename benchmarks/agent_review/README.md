@@ -69,3 +69,9 @@ To track releases, run both arms again. Use `scorecard.py NEW --previous OLD` to
 The structured score remains the primary metric. For a separate review of semantic correctness, run `adjudicate.py prepare RUN --out PRIVATE_DIRECTORY` with the checkout and original raw trials used for that run. Add `--holdout PACK` for private tasks. Only `sheet.json` goes to two independent adjudicators. It contains the task, required decisions and submitted answer, with randomized IDs and no trial arm or command history. Keep the mapping and the sheet private for held-back cases.
 
 Each adjudicator returns a JSON object mapping every sheet ID to `pass` or `fail`. Use `adjudicate.py score mapping.json first.json second.json`. Report consensus passes, disagreements and missing submissions per arm. A behavioral repair must still pass its executable checks. Preserve the original structured scores when an answer makes sense to a reader but misses the answer contract.
+
+## Review a fix across builds
+
+The `fix-clean`, `fix-regression`, and `fix-gap` cases compare two CI builds. They distinguish a closed access failure, a newly broken legitimate operation and a missing guard. `fix-rollout` adds a serving revision with an affected image. `repair` independently exercises a submitted policy against held-back user behavior.
+
+For a signed-in Claude Code installation, pass `--adapter benchmarks/agent_review/claude_cli.py` and its model ID. The adapter runs in a fresh temporary directory with model tools and MCP disabled. Only the benchmark executes shell requests. Claude CLI controls its own sampling and output-token limits. Compare its arms using the same CLI version and settings.

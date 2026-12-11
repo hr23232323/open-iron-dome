@@ -24,6 +24,10 @@ CASES = (
     "client",
     "rollout",
     "repair",
+    "fix-clean",
+    "fix-regression",
+    "fix-gap",
+    "fix-rollout",
 )
 
 
@@ -206,6 +210,7 @@ def repo_case(kind, seed, evidence):
 def build(kind, seed, work, evidence):
     from client_case import build_case as client
     from deployment_case import build_case as rollout
+    from fix_case import build_fix
     from operator_cases import access_case, watch_case
     from repair_case import build_case as repair
 
@@ -216,6 +221,8 @@ def build(kind, seed, work, evidence):
         "rollout": rollout,
         "repair": repair,
     }
+    if kind.startswith("fix-"):
+        return build_fix(kind, seed, evidence)
     if kind in extra:
         return extra[kind](seed, work, evidence)
     return (
