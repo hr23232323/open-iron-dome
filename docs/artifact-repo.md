@@ -1,5 +1,7 @@
 # Compare deployed image packages to a checkout
 
+> **Agent reference** for image and checkout comparisons. [Developer guide](guides/app-evidence.md#image-packages-and-the-checkout) · [Agent index](agents/README.md)
+
 ## Coverage limits
 
 An image report and a lockfile can agree on the ecosystem and package name while describing packages from different registries. A lockfile can include development dependencies, alternate targets and several versions. A changed version number alone cannot establish that the deployed advisory is fixed. The selected checkout can also differ from the source used to build an image.

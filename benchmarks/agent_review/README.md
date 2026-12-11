@@ -1,5 +1,7 @@
 # Does OIDome help the agent?
 
+> **Agent reference** for the paired evaluation runner. [Developer guide](../../docs/guides/benchmarks.md#agent-reviews) · [Agent index](../../docs/agents/README.md)
+
 Run the same text model, acting through a shell, on the same synthetic app twice. Both runs get stock Python, a shell, raw files and the same fake provider CLI. One also gets OIDome and its skills. The primary outcome is the fraction of owner reviews with every material decision, action, supporting fact and evidence source correct, including the coverage judgment. A policy repair also has to pass behavioral checks.
 
 The [December 10 benchmark report](results/2026-12-10/README.md) gives the results of 118 model reviews, including the initial diagnostics, paired results and independent readings of submitted answers.

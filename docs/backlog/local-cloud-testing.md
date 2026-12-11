@@ -1,5 +1,7 @@
 # Test OIDome against local cloud APIs
 
+> **Agent reference** for the local provider testing proposal. [Developer guide](../guides/project.md#local-cloud-testing) · [Agent index](../agents/README.md)
+
 Backlog idea, unscheduled.
 
 A contributor should be able to reproduce a scan failure with one command, without a cloud account. The command would run OIDome and the real provider CLI against a local API, then show which expected finding, coverage result or API request differed. The current unit tests stub the CLI subprocess. A one-off Cloud Run experiment also exercised the installed `gcloud` against a local endpoint. Turning that experiment into a repeatable test would be the first step.

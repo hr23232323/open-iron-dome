@@ -1,5 +1,7 @@
 # Security
 
+> **For developers and reporters.** [Agent security handling](docs/agents/project.md#security-handling) · [Developer guides](docs/README.md)
+
 ## Reporting a vulnerability
 
 Report it privately through [GitHub's vulnerability reporting](https://github.com/hr23232323/open-iron-dome/security/advisories/new). Please don't open a public issue.

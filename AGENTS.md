@@ -1,5 +1,7 @@
 # AGENTS.md
 
+> **For agents modifying this repository.** [Human contributor guide](CONTRIBUTING.md) · [Agent reference for operating OIDome](docs/agents/README.md)
+
 Rules for agents working in this repo. Humans: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 OIDome is a read-only cloud security scanner, built to be driven by coding agents. Google Cloud is the first provider; others follow. Read [README.md](README.md) and [docs/design.md](docs/design.md) first.
@@ -47,7 +49,7 @@ Tests live in `tests/`. Everything in them is made up:
 - Ask instead of assuming when context is missing.
 - One small, logical commit per change.
 - One area at a time. Follow the order in [docs/coverage.md](docs/coverage.md). Don't start a new resource type until the current one has run on a real project and its gaps are written there. When you find a gap, record it there first.
-- Keep docs short, and update them in the same commit as the code they describe.
+- Update docs with the code they describe. Pair each topic’s concise developer guide with a precise agent reference. Label each audience, link the counterparts, and update both documentation indexes.
 - Keep the README roadmap honest. When a feature changes stage, move its row in the same commit. Only mark something ✅ if a user can run it today.
 - Keep product copy and promises cloud-agnostic. Name a provider only where something is specific to it, such as a roadmap row or a permissions list.
 - The README is for humans. Keep it short and easy to scan.

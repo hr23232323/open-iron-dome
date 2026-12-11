@@ -1,6 +1,8 @@
 # Design (draft)
 
-This is a draft. The output format is fixed only after the first real scan.
+> **Agent reference** for the CLI architecture and report semantics. [Developer guide](guides/project.md#design) · [Agent index](agents/README.md)
+
+OIDome is pre-alpha. Scan and diff use versioned reports; the local evidence commands document their own schemas.
 
 ## How it fits together
 
@@ -69,6 +71,8 @@ All checks share one read of the project IAM policy. In the terminal, `--all-pro
 
 `--json-file PATH` saves the JSON report, one field per line, to a file readable only by its owner, and still prints the text report. An all-projects JSON report can be five times the size of its text, so an agent reads the text and looks up IDs in the file.
 
+## Repository evidence
+
 The dependency check (`scan --repo PATH --advisories PATH`) reads lockfiles and never runs a package manager. Each finding is one advisory against one locked version, and its evidence names up to five installed packages that ask for it (`required_by`): rule `repo.deps.known-vulnerability` or `repo.deps.malicious-package`, `provider: "repo"`, ID `<rule>:<lockfile>/<ecosystem>/<name>@<version>/<advisory>`. Records that databases publish for the same bug are merged through their aliases and named by the CVE when there is one. Severity is `high`, `medium` or `low` from the database's label, and `high` for malware. A repository report has `repo` in place of `project`, and its coverage lists the lockfiles read, the package count and the age of the advisory data. Anything unread makes coverage incomplete: an unsupported lockfile, a manifest without a lockfile, an unpinned requirement, an ecosystem with no advisory records. Lockfile and advisory text is untrusted and is validated or cleaned before it is reported. A repository is untrusted too: links, pipes and files that are too large or too deeply nested are named in coverage and not read.
 
 Advisory data goes stale: when an ecosystem's newest record is older than `--max-advisory-age` days (default 7), coverage is incomplete. The command never downloads the data. The dependency skill's `refresh-advisories.sh` does.
@@ -89,4 +93,4 @@ Agents and people can run the CLI straight from GitHub with `uvx --from git+http
 
 ## Offline app evidence
 
-The `client`, `access`, `deployment` and `watch` commands read explicitly supplied files. Each reports coverage for its own evidence and can emit JSON. An incomplete comparison retains observations that can be attributed to the selected build, service or interval. The existing scan and diff schemas still describe cloud and repository scans. See the [client](client.md), [deployment](deployment.md) and [CI and scheduler](watch-access.md) input contracts.
+The `client`, `access`, `verify-fix`, `deployment` and `watch` commands read explicitly supplied files. Each reports coverage for its own evidence and can emit JSON. `verify-fix` compares distinct CI runs and returns success only for an observed correction with complete matching behavior across the supplied matrices. An incomplete comparison retains observations that can be attributed to the selected build, service or interval. The existing scan and diff schemas still describe cloud and repository scans. See the [client](client.md), [deployment](deployment.md) and [CI and scheduler](watch-access.md) input contracts.

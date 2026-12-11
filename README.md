@@ -1,72 +1,60 @@
 # OIDome
 
-An open-source "Iron Dome" for indie developers who run their own apps. We're building a read-only scanner that answers three questions:
+![OIDome wordmark beside an engraved dome enclosing a browser, terminal and database](docs/assets/oidome.webp)
 
-- **What's exposed?** Services and storage that anyone on the internet can reach.
-- **Who has access?** Accounts, keys and roles with more power than they need.
-- **What changed?** New keys, new grants and newly public resources, and who made the change.
+[![CI](https://github.com/hr23232323/open-iron-dome/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hr23232323/open-iron-dome/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-073346)](pyproject.toml)
+[![Apache 2.0 license](https://img.shields.io/badge/license-Apache%202.0-073346)](LICENSE)
+[![Pre-alpha](https://img.shields.io/badge/stage-pre--alpha-b64b16)](#roadmap)
 
-Google Cloud comes first. AWS and other providers come after.
+**Read-only security reviews for developers who run their own apps.** Find exposed services, review risky dependencies, and check whether a permission fix broke something your users rely on. OIDome runs locally. Google Cloud is the first cloud provider.
 
-## Run a scan
+> **Running the tool yourself?** Start with the [developer field guide](docs/README.md).
+>
+> **Driving it from a coding agent or CI?** Start with the [agent reference](docs/agents/README.md) for input contracts, exit codes and coverage limits.
 
-Run OIDome from any directory with an authenticated Google Cloud CLI. Install it once with `uv tool install git+https://github.com/hr23232323/open-iron-dome`, then choose a scope:
+## Try it on a broken fix
 
-```sh
-oidome scan --project YOUR_PROJECT_ID --service web --service us-central1/api
-oidome scan --project YOUR_PROJECT_ID
-oidome scan --all-projects
-```
-
-Add `--json` for the full report, or `--json-file PATH` to save it beside the text.
-
-These commands work on local files:
+One build closes a permission gap and accidentally removes a working permission. Try it from the root of this checkout with uv and Python 3.11+. The example generates synthetic CI evidence and needs no cloud account.
 
 ```sh
-oidome scan --repo . --advisories PATH_TO_ADVISORY_DATA
-oidome logs requests.json --project YOUR_PROJECT_ID --service us-central1/web
-oidome diff LAST_WEEK.json TODAY.json
-oidome review --repo . --advisories PATH_TO_ADVISORY_DATA --state-dir ~/.local/state/oidome
+uv sync --locked
+
+demo="$(mktemp -d)/case"
+uv run python benchmarks/agent_review/example.py fix-regression --seed 431 --out "$demo"
+uv run oidome verify-fix \
+  --before-matrix "$demo/old/matrix.json" --before-junit "$demo/old/checks.xml" \
+  --after-matrix "$demo/new/matrix.json" --after-junit "$demo/new/checks.xml"
 ```
 
-- **`--repo`** reads a repository's lockfiles and reports each locked version that has a published vulnerability or is known malware, using a local folder or zip of public records in the [OSV format](https://osv.dev). The dependency skill refreshes those records and CISA’s Known Exploited Vulnerabilities (KEV) catalog, and matches in KEV appear first. It also checks the Git index for tracked dotenv files, service account keys and SSH private keys.
-- **`logs`** reviews up to two local request-log exports for one service. It flags successful responses to secret and admin paths for verification, counts probes, and reports sources reaching eight distinct missing paths within 60 seconds.
-- **`diff`** compares two saved reports and says what is new, what is gone, and what it could not verify. It also shows confirmed changes in who can invoke a service that was already public.
+```text
+needs_changes  ci-2454 -> ci-5742
+guard-1027 support read-0 regression
+guard-5790 clerk read-0 corrected
+Previously working checks preserved: 10
+```
 
-These commands review evidence you already have locally:
+Exit `1` is the expected result here. The clerk check was corrected, but support lost access. Keep the change open until both behaviors pass. [Try the clean fix and the missing-test case](docs/guides/first-run.md)
 
-| Command | Owner question |
+## Use it on your app
+
+Install the CLI once with `uv tool install git+https://github.com/hr23232323/open-iron-dome`. From a checkout, `uv run oidome` uses the local source.
+
+| What do you want to know? | Where to start |
 |---|---|
-| [`oidome client`](docs/client.md) | Which hosts appeared in the shipped build or browser session? Which API operations or authentication declarations changed? |
-| [`oidome access`](docs/watch-access.md#check-a-permission-matrix) | Did this build enforce the intended permissions for each tested actor and tenant? |
-| [`oidome verify-fix`](docs/watch-access.md#verify-a-proposed-permission-fix) | Did the new build correct the permission failure and preserve previously working behavior? |
-| [`oidome deployment`](docs/deployment.md) | Which identity and image serve each traffic allocation, and which supplied network, grant, or vulnerability records match? |
-| [`oidome watch`](docs/watch-access.md#check-a-scheduled-review) | Which scheduled reviews or parts of a log window lack a complete receipt? |
+| Who can reach my service, and what can its runtime account do? | [Scan a cloud project or service](docs/guides/scans.md#cloud-exposure-and-access) |
+| Which locked dependency has a published advisory? | [Review a repository](docs/guides/scans.md#dependencies-and-tracked-secrets) |
+| What changed since the last complete scan? | [Compare reports or keep a baseline](docs/guides/scans.md#changes-over-time) |
+| Which requests reached my app or fell outside its API contract? | [Request logs](docs/guides/scans.md#request-logs) · [Browser and API evidence](docs/guides/app-evidence.md#browser-and-api) |
+| Which image still serves traffic after a source fix? | [Follow a deployment](docs/guides/app-evidence.md#serving-revisions) |
+| Did my fix preserve access, and did every scheduled check run? | [Verify a fix](docs/guides/app-evidence.md#verify-a-fix) · [Check the schedule](docs/guides/app-evidence.md#scheduled-reviews) |
 
-Use **`review`** with the same scope options as `scan` to keep a private local baseline and see changes on later runs. It keeps the last complete, untruncated observation. The dependency and cloud skills show how to run it on an owner-chosen schedule. [Dependency recipe](skills/oidome-deps/SKILL.md#7-on-a-schedule) · [Cloud recipe](skills/oidome-review/SKILL.md#7-say-what-changed-since-last-time)
-
-For an app, list its Cloud Run services. A bare name matches across regions, and keys and project access are left out because they belong to the project. For a whole project, omit `--service`. For all active projects visible to your signed-in account, use `--all-projects`. Projects are checked a few at a time, and the report shows a full section only for projects with something to read. It identifies each project whose scan was incomplete. From an OIDome checkout, `uv run oidome` also works.
-
-Use the **ID** column in the Google Cloud Console project picker. When gcloud returns an error, the report includes a diagnostic and a command you can run locally to see the full provider message.
-
-The scan runs six checks.
-
-- **Public services.** Cloud Run services with unrestricted ingress that anyone, or any Google account, can invoke.
-- **What a public service could do.** Public services whose runtime account has a broad role on the project, such as Owner or Editor.
-- **Private service identity.** Private services whose runtime account holds a broad project role.
-- **Secrets in environment variables.** Secret-looking names set directly in the latest service template. The report lists variable names only.
-- **Keys.** User-managed service account keys, which are downloadable files that never have to be rotated.
-- **Broad access.** Every person, group and account that holds a broad role on the project: Owner, Editor, or a role that can change who has access.
-
-It reads configuration. Application login, inherited roles, custom roles and load balancer routes are outside its scope. The [coverage plan](docs/coverage.md) lists the known gaps.
-
-The report has one table per check, and each row is confirmed on its own. Exit code 0 means the scan completed, including when it found something. Exit code 1 means coverage is incomplete.
-
-Terminal colors highlight coverage and findings that need review. Set `NO_COLOR=1` for monochrome.
-
-To remember an intentional exposure, add its full finding ID to `.oidome/intent.txt` in the directory where you run the scan. Use one ID per line, optionally followed by ` # reason`. Set `--intent-file PATH` to use another file. Unmatched entries are reported by line number. Remove an ID to put it back up for review.
+Cloud scans use your authenticated `gcloud` for list and get calls. The CLI has no telemetry or runtime package dependencies. Reports can contain account and resource identifiers. A hosted agent that reads a report may send its contents to its model provider. [Security and privacy](SECURITY.md)
 
 ## Roadmap
+
+<details>
+<summary>See shipped checks and planned work by area</summary>
 
 OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 
@@ -120,28 +108,10 @@ OIDome is pre-alpha. This table shows what works today and what doesn't yet.
 - **Alpha:** works, but may change or break.
 - **Stable:** tested on real projects and safe to rely on.
 
-## Built for agents
+</details>
 
-Give your coding agent the [OIDome review skill](skills/oidome-review/SKILL.md) and ask, “Check what's exposed and who has access across all my projects. Ask me before marking anything expected.” It can review cloud configuration directly and use deployment code as optional context. For dependencies, give it the [OIDome deps skill](skills/oidome-deps/SKILL.md) and ask, “Are any of this repo's dependencies vulnerable?” For unusual 404 traffic, use the [request-log skill](skills/oidome-logs/SKILL.md). To fix what a scan found, the [fix skill](skills/oidome-fix/SKILL.md) changes code on small branches, groups them into pull requests and hands every cloud change back to you as ordered commands. For browser, CI, deployment and scheduler evidence, use the [offline evidence skill](skills/oidome-evidence/SKILL.md). Copy the relevant folder from `skills/` into your agent's skills directory.
+[Coverage and known gaps](docs/guides/project.md#coverage-and-roadmap) · [How agents performed in paired reviews](docs/guides/benchmarks.md)
 
-## Principles
+---
 
-- **Read-only.** OIDome never changes your cloud. Fixes are printed as commands for you to run.
-- **Local.** The CLI runs on your machine with your own cloud credentials. If a hosted coding agent reads the output, its provider may receive the findings.
-- **No telemetry.** The CLI makes network requests only to your cloud provider. The dependency skill's script downloads public advisory data, and that request says nothing about you or your packages.
-
-## Docs
-
-- The agent benchmark compares the same model with and without OIDome on synthetic reviews and executable policy repairs. [Run it](benchmarks/agent_review/README.md) · [Initial baseline](benchmarks/agent_review/results/2026-12-10/README.md) · [Permission repair hill climb](benchmarks/agent_review/results/fix-hillclimb/README.md)
-- [Vision](docs/vision.md): where OIDome is going and what stays fixed
-- [Coverage plan](docs/coverage.md): what is checked, in what order, and the known gaps
-- [Design](docs/design.md): how the CLI and skills fit together
-- [AGENTS.md](AGENTS.md): rules for agents working in this repo
-- [Contributing](CONTRIBUTING.md): rules for humans
-- [Security](SECURITY.md): reporting a vulnerability
-
-`open-iron-dome` is the working repo name and `oidome` is the CLI. The public name may change.
-
-## License
-
-[Apache-2.0](LICENSE)
+**OIDome** · [Back to top](#oidome) · [Developer guides](docs/README.md) · [Agent reference](docs/agents/README.md) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md) · [Apache 2.0](LICENSE)

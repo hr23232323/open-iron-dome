@@ -1,5 +1,7 @@
 # Browser and API evidence
 
+> **Agent reference** for browser and API exports. [Developer guide](guides/app-evidence.md#browser-and-api) · [Agent index](agents/README.md)
+
 A shipped build can mention a host without making a request. A browser recording covers one session. A route can require authentication even if its description omits that requirement. Treat each source as evidence for a different question.
 
 ```sh

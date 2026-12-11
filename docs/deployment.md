@@ -1,5 +1,7 @@
 # Deployment evidence from local exports
 
+> **Agent reference** for deployment evidence. [Developer guide](guides/app-evidence.md#serving-revisions) · [Agent index](agents/README.md)
+
 A service's latest template can differ from what serves traffic. Image tags can move. A forwarding address alone cannot establish reachability, a role name alone cannot establish effective access, and a deployment timestamp alone cannot identify a source commit. Review the observed traffic split and join each supplied piece of evidence by its resource identity or immutable digest. Missing evidence leaves that question open.
 
 ```sh

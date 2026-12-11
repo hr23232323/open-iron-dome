@@ -1,5 +1,7 @@
 # Permission tests and scheduled evidence
 
+> **Agent reference** for build and scheduler evidence. Developer guides cover [permission tests](guides/app-evidence.md#permission-tests), [fix verification](guides/app-evidence.md#verify-a-fix) and [scheduled reviews](guides/app-evidence.md#scheduled-reviews). [Agent index](agents/README.md)
+
 ## Coverage limits
 
 An application test can attest to one fixture, action, identity and build. A skipped test, a setup failure or a report for another build leaves that decision unknown. Project the result to `allow` or `deny` inside the test after checking the actual returned data, identity and tenant. A status code alone can be a login page, an empty response, or a different tenant's data.
@@ -7,6 +9,8 @@ An application test can attest to one fixture, action, identity and build. A ski
 A review baseline records the last good scan. To detect missed checks, the owner also needs evidence from the scheduler for every interval it expected to cover. Missing receipts leave execution unverified. A complete local log analysis covers the supplied rows. Verifying the collection interval additionally requires a successful, untruncated provider export for the selected scope. Ingestion delays and events omitted upstream remain outside this check.
 
 ## Check a permission matrix
+
+[Developer walkthrough](guides/app-evidence.md#permission-tests)
 
 `oidome access --matrix matrix.json --junit junit.xml --json` reads local files. Give each build or CI attempt a unique run ID. The matrix comes from the owner's intended policy. Use role and action labels that are safe to print.
 
@@ -34,6 +38,8 @@ The matrix accepts up to 500 cases. Inputs are regular UTF-8 files up to 2 MiB e
 
 ## Check a scheduled review
 
+[Developer walkthrough](guides/app-evidence.md#scheduled-reviews)
+
 ```sh
 oidome watch --receipts runs.jsonl --scope shop-prod --kind review \
   --start 2026-02-02T00:00:00Z --end 2026-02-02T03:00:00Z --every-minutes 60
@@ -59,6 +65,8 @@ For `--kind logs`, the collection job records its exact requested query bounds, 
 A verified zero-row export can cover a query interval. A malformed or partial export cannot. Overlapping successful exports for the same slot cover their union. In this example the second half of the hour remains unverified. The scheduler's assertion about its export, selected scope and filter is part of the evidence. The command reads at most 2 MiB of receipts and checks up to 4,096 slots. Exit 0 means all slots have supporting evidence, exit 1 flags gaps or unusable receipts, and exit 2 indicates an invalid schedule.
 
 ## Verify a proposed permission fix
+
+[Developer walkthrough](guides/app-evidence.md#verify-a-fix)
 
 ```sh
 oidome verify-fix --before-matrix old/matrix.json --before-junit old/checks.xml \

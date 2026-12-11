@@ -1,5 +1,7 @@
 # Vision
 
+> **Agent reference** for the product goals and scope boundaries. [Developer guide](guides/project.md#vision) · [Agent index](agents/README.md)
+
 Draft. The order of work lives in [coverage.md](coverage.md). This page describes the long arc and the limits that stay in place along the way.
 
 ## The goal

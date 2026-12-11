@@ -1,6 +1,8 @@
 # Next wave: depth before breadth
 
-Draft plan. The order lives in [coverage.md](coverage.md); this page says why.
+> **Agent reference** for development sequencing. [Developer guide](guides/project.md#development-priorities) · [Agent index](agents/README.md)
+
+Planning record from December 2026. The fake cloud, scan comparisons, local dependency matching and repeat reviews described below are now available. Use the [coverage register](coverage.md) for current implementation stage.
 
 Adding more cloud resource types can wait. The next wave makes what exists trustworthy, lets it run on a schedule, and adds the one new source that matters most to a small team: the code's dependencies.
 
