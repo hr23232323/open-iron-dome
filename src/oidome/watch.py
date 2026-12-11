@@ -26,6 +26,7 @@ def add_parser(commands):
     parser.add_argument("--end", required=True, help="Final slot end, UTC.")
     parser.add_argument("--every-minutes", type=int, required=True)
     parser.add_argument("--json", action="store_true")
+    parser.set_defaults(handler=run)
 
 
 def _time(value):

@@ -20,10 +20,9 @@ from oidome import (
     scanner,
     watch,
 )
-from oidome.terminal.cloud import print_project, print_projects
-from oidome.terminal.common import REVIEW_HINT, print_diagnostics
 from oidome.terminal.diff import print_diff
-from oidome.terminal.repository import print_repo
+from oidome.terminal.logs import print_logs
+from oidome.terminal.review import print_review, print_scan
 
 DEFAULT_INTENT_FILE = Path(".oidome/intent.txt")
 
@@ -106,6 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare = commands.add_parser(
         "diff", help="Compare two saved scan reports and say what changed."
     )
+    compare.set_defaults(handler=_run_diff)
     compare.add_argument(
         "old", type=Path, metavar="OLD.json", help="The earlier saved JSON report."
     )
@@ -194,108 +194,33 @@ def _run_review(args, intent_lines, intent_reasons):
     except (review.StateError, diff.InvalidReport) as exc:
         print(f"oidome review: {exc}", file=sys.stderr)
         return 2
-    status = result["status"]
     if args.json:
         print(json.dumps(result))
-    elif status != "unchanged":
-        comparison = result["diff"]
-        if status == "baseline":
-            print("Baseline saved.")
-        elif status == "incomplete":
-            print("Review incomplete. No baseline update.")
-        if comparison is not None:
-            print_diff(comparison)
-        report = result["report"]
-        if status == "baseline" or (status == "incomplete" and comparison is None):
-            if args.repo:
-                print_repo(report, hint=REVIEW_HINT.replace(" or --json-file", ""))
-            elif args.all_projects:
-                print_projects(report)
-            else:
-                print_project(report)
-        if status == "incomplete" and comparison is not None:
-            print_diagnostics(report)
-        if status == "incomplete" and (args.all_projects or comparison is not None):
-            projects = report["projects"] if args.all_projects else [report]
-            for project in projects:
-                if project["findings_omitted"]:
-                    label = project.get("project", project.get("repo"))
-                    print(f"{label}: {project['findings_omitted']} findings omitted.")
-                if (
-                    args.all_projects
-                    and comparison is not None
-                    and project["coverage"]["errors"]
-                ):
-                    print(f"Coverage gaps in {project['project']}:")
-                    print_diagnostics(project)
-    return 1 if status == "incomplete" else 0
+    else:
+        print_review(result)
+    return 1 if result["status"] == "incomplete" else 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    offline = {
-        "access": access,
-        "verify-fix": fix_review,
-        "client": client,
-        "deployment": deployment,
-        "watch": watch,
-    }
-    if args.command in offline:
-        return offline[args.command].run(args)
-    if args.command == "diff":
-        return _run_diff(args)
-    if args.project is not None and not re.fullmatch(
-        r"[a-z0-9][a-z0-9.:\-]*", args.project
+def _run_logs(parser, args):
+    scope = args.service.split("/")
+    if len(scope) != 2 or not all(cloud_run.IDENTIFIER.fullmatch(x) for x in scope):
+        parser.error("--service expects REGION/NAME.")
+    if args.second_file is not None and "-" in (
+        str(args.file),
+        str(args.second_file),
     ):
-        parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
-    if args.command == "logs":
-        scope = args.service.split("/")
-        if len(scope) != 2 or not all(cloud_run.IDENTIFIER.fullmatch(x) for x in scope):
-            parser.error("--service expects REGION/NAME.")
-        if args.second_file is not None and "-" in (
-            str(args.file),
-            str(args.second_file),
-        ):
-            parser.error("Use - for stdin only when supplying one export.")
-        result = request_logs.analyze(
-            args.file, args.project, *scope, second_path=args.second_file
-        )
-        coverage = result["coverage"]
-        if args.json:
-            print(json.dumps(result))
-        else:
-            sensitive = result["sensitive_paths"]
-            print(f"Sensitive-path 2xx responses: {sensitive['success_responses']}.")
-            for group in sensitive["groups"]:
-                print(
-                    f"{group['severity']} {group['pattern']} ({group['status_class']})"
-                    f" — {group['message']}. {group['requests']} request(s) from "
-                    f"{group['distinct_sources']} source(s), first at "
-                    f"{group['first_event_at']}."
-                )
-            if sensitive["omitted_groups"]:
-                print(f"{sensitive['omitted_groups']} additional group(s) omitted.")
-            print(
-                f"{args.project} {args.service} — "
-                f"{result['matching_sources']} source(s) "
-                f"reached {result['distinct_paths_required']} distinct 404 paths "
-                f"in {result['window_seconds']} seconds."
-            )
-            print(
-                f"Reviewed {coverage['rows_checked']} export rows. "
-                f"{coverage['scoped_request_rows']} scoped requests "
-                f"({coverage['usable_404s']} usable 404 requests), "
-                f"{coverage['outside_scope_rows']} outside scope, "
-                f"{coverage['unclassified_rows']} unclassified."
-            )
-            if not coverage["scoped_request_rows"]:
-                print("No scoped request rows checked. Service traffic is unknown.")
-            if result["first_match_at"]:
-                print(f"First threshold crossing at {result['first_match_at']}.")
-            if coverage["errors"]:
-                print("Incomplete export review: " + ", ".join(coverage["errors"]))
-        return 0 if coverage["complete"] else 1
+        parser.error("Use - for stdin only when supplying one export.")
+    result = request_logs.analyze(
+        args.file, args.project, *scope, second_path=args.second_file
+    )
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print_logs(result, args.project, args.service)
+    return 0 if result["coverage"]["complete"] else 1
+
+
+def _validate_scan_scope(parser, args):
     if args.service and not args.project:
         parser.error("--service requires --project.")
     if bool(args.repo) != bool(args.advisories):
@@ -312,11 +237,14 @@ def main(argv: list[str] | None = None) -> int:
             cloud_run.IDENTIFIER.fullmatch(part) for part in parts
         ):
             parser.error("--service expects a Cloud Run service name or REGION/NAME.")
-    intent_path = args.intent_file or DEFAULT_INTENT_FILE
+
+
+def _read_intent(parser, requested_path):
+    intent_path = requested_path or DEFAULT_INTENT_FILE
     try:
         lines = intent_path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
-        if args.intent_file:
+        if requested_path:
             parser.error("The requested --intent-file does not exist.")
         lines = []
     except (OSError, UnicodeError):
@@ -330,10 +258,10 @@ def main(argv: list[str] | None = None) -> int:
             intent_lines[number] = finding_id
             if reason.strip():
                 intent_reasons[finding_id] = reason.strip()
+    return intent_lines, intent_reasons
 
-    if args.command == "review":
-        return _run_review(args, intent_lines, intent_reasons)
 
+def _run_scan(args, intent_lines, intent_reasons):
     def show_progress(message):
         print(f"\r\033[2K{message}", end="", file=sys.stderr, flush=True)
 
@@ -348,12 +276,8 @@ def main(argv: list[str] | None = None) -> int:
             print("\r\033[2K", end="", file=sys.stderr, flush=True)
     if args.json:
         print(json.dumps(report))
-    elif args.all_projects:
-        print_projects(report)
-    elif args.repo:
-        print_repo(report)
     else:
-        print_project(report)
+        print_scan(report)
     if args.json_file:
         try:
             args.json_file.parent.mkdir(parents=True, exist_ok=True)
@@ -365,3 +289,21 @@ def main(argv: list[str] | None = None) -> int:
             print("Could not write the --json-file.", file=sys.stderr)
             return 2
     return 0 if report["coverage"]["status"] == "complete" else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if hasattr(args, "handler"):
+        return args.handler(args)
+    if args.project is not None and not re.fullmatch(
+        r"[a-z0-9][a-z0-9.:\-]*", args.project
+    ):
+        parser.error("Expected a Google Cloud project ID (for example, my-app-prod).")
+    if args.command == "logs":
+        return _run_logs(parser, args)
+    _validate_scan_scope(parser, args)
+    intent_lines, intent_reasons = _read_intent(parser, args.intent_file)
+    if args.command == "review":
+        return _run_review(args, intent_lines, intent_reasons)
+    return _run_scan(args, intent_lines, intent_reasons)

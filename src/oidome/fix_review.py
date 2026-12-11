@@ -17,6 +17,7 @@ def add_parser(commands):
         parser.add_argument(f"--{label}-matrix", required=True, type=Path)
         parser.add_argument(f"--{label}-junit", required=True, type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.set_defaults(handler=run)
 
 
 def transition(old, new):

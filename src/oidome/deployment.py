@@ -537,6 +537,7 @@ def add_parser(commands):
         help="Compare serving image packages with pinned versions in this checkout.",
     )
     parser.add_argument("--json", action="store_true", help="Print JSON.")
+    parser.set_defaults(handler=run)
 
 
 def analyze(args):

@@ -65,6 +65,7 @@ def add_parser(commands):
         help="Exact API base URL for matching browser or service requests.",
     )
     parser.add_argument("--json", action="store_true", help="Emit the review as JSON.")
+    parser.set_defaults(handler=run)
 
 
 def _url(value):
